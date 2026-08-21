@@ -12,6 +12,7 @@
 [ext_resource type="Script" path="res://scripts/pause_gate.gd" id="9_pause"]
 [ext_resource type="PackedScene" path="res://scenes/rail_transition.tscn" id="16_rail"]
 [ext_resource type="Script" path="res://scripts/audio.gd" id="10_audio"]
+[ext_resource type="Script" path="res://scripts/weather.gd" id="19_weather"]
 [ext_resource type="AudioStream" path="res://assets/audio/bgm_bed.ogg" id="11_bgm"]
 [ext_resource type="AudioStream" path="res://assets/audio/train_rolling.ogg" id="12_roll"]
 [ext_resource type="AudioStream" path="res://assets/audio/hit_body.ogg" id="13_hitbody"]
@@ -128,6 +129,11 @@ surface_material_override/0 = SubResource("Mat_rail")
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3.425, -0.08, -190)
 mesh = SubResource("BoxMesh_rail")
 surface_material_override/0 = SubResource("Mat_rail")
+
+; Drives the sky and the rain off the conscience ledger. A sibling of the Sun and
+; the WorldEnvironment it mutates, which is how it finds them.
+[node name="Weather" type="Node3D" parent="."]
+script = ExtResource("19_weather")
 
 [node name="TouchInput" type="Node" parent="."]
 script = ExtResource("8_touch")
