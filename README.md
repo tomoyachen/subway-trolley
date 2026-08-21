@@ -31,12 +31,15 @@ Godot 官方没有发布 MCP server，Anthropic 的 connector 目录里也没有
 - **绑在轨道上的人**：一排 1~3 个，**每个独立扣 5 点道德**，不扣血。切轨绕开，或者跳过去。
   身上三道麻绳（小腿 / 髋 / 胸），沿轨道方向 0.50 / 0.53 / 0.55 —— 小腿那道单独收紧过，
   因为这些 chibi 模型双腿并排的宽度和髋部几乎一样（0.149 对 0.151），照实拟合看起来像画错了。
-- **轨道上的石头**：扣 **1 点血**。可以切轨绕开，也可以跳过去。两种石头随机出现
-  （扁宽的 `rock_largeD` 高 0.61、直立的 `rock_tallA` 高 1.12），**代价一样，但判定框按各自
-  真实尺寸**，所以高的那种跳跃窗口更窄（8.9 帧 vs 10.2 帧，都在 7 帧底线之上）。
+- **轨道上的石头**：两种，代价和应对方式都不同 ——
+  - **扁石头** `rock_largeD`（高 0.61）：扣 **1 点血**，可以切轨也可以**跳过去**（10.2 帧余量）。
+  - **高石头** `rock_tallA`（高 1.53）：扣 **2 点血**，**基本只能切轨绕开** —— 跳跃余量只有
+    3.6 帧，理论上能过、实际上过不去。五点血里扣两点，是全场最贵的失误。
 - **龙门架**：一个障碍，**两个碰撞体** —— 木架（两根柱子）和吊在上面的人。
   - 在自己车道**跳起来**：车宽 1.6、柱子从 1.15 起，所以只会撞到人 —— **只扣道德，木架不倒**。
-  - **切轨经过时**撞到柱子：**扣 1 点血**，整个木架连人一起被创飞，那个人**也计入道德**。
+  - **切轨经过时**撞到柱子，或者**跳得够高撞到横梁**：**扣 1 点血**，整个木架连人一起被创飞，
+    那个人**也计入道德**。横梁一度只有网格没有碰撞体，所以跳起来能穿过架子顶部、只算撞到人 ——
+    那是 bug，已修。
   - 贴地、在车道中央通过：完全无事。
 - 5 点血。金币每 100 恢复 1 点。**道德归零不会结束游戏** —— 它是这一局结束后用来评判你的数字。
 - **道德值不显示在 HUD 上**，也不在撞到石头时提示。前者一露出来就变成一项要管理的资源；
@@ -94,7 +97,7 @@ Android：`build/subway-trolley.apk`（debug 签名，arm64-v8a）。重新打�
 | 地铁（两端驾驶室，同一模型转 180°） | `train-electric-subway-a.glb` · [Train Kit](https://kenney.nl/assets/train-kit) |
 | 人（8 种随机，受害者池） | `characters/character-{male-a,b,d,f}` + `{female-b,c,d,f}.glb` · [Mini Characters](https://kenney.nl/assets/mini-characters) |
 | 扳道人 / 警察 | `character-male-e.glb` / `character-male-c.glb`（不进受害者池） |
-| 石头（2 种随机） | `nature/rock_largeD.glb`、`nature/rock_tallA.glb` · [Nature Kit](https://kenney.nl/assets/nature-kit) |
+| 石头（2 种随机，代价不同） | `nature/rock_largeD.glb`、`nature/rock_tallA.glb` · [Nature Kit](https://kenney.nl/assets/nature-kit) |
 | 中日韩字体 | `assets/fonts/NotoSansSC.ttf`（17.8 MB）· [Noto Sans SC](https://fonts.google.com/noto/specimen?query=Noto+Sans+SC) · SIL OFL 1.1 |
 
 麻绳纹理是**代码生成**的 24×24 像素斜纹，不是素材。吸铁石也是代码搭的（八段圆柱拼出的半圆弧 + 两条腿）。

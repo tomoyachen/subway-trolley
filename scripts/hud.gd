@@ -67,7 +67,7 @@ func refresh(distance: float, lives: int, speed: float, coins: int, multiplier: 
 ## the conscience they cost is kept off the HUD deliberately.
 func flash_hit(kind: String, lives: int) -> void:
 	_hit.text = ""
-	if kind == "post":
+	if kind == "frame":
 		# Worth naming: half a heart AND a death, from one collision the player
 		# probably read as a near miss.
 		_hit.text = "撞上龙门架"

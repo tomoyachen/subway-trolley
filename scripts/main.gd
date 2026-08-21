@@ -22,23 +22,23 @@ const SPEED_GAIN_PER_METER: float = 0.004
 ## could not be lost, and every individual person stopped mattering.
 ## Hearts, and therefore also the number of pips the HUD draws.
 const START_LIVES: int = 5
-## What hitting something solid costs. Rocks and gantry posts cost the SAME, so
-## there is one number: a post was briefly worth half a heart, which is the only
-## thing `lives` was ever fractional for.
-const STRUCTURE_DAMAGE: int = 1
-const GANTRY_CHANCE: float = 0.25
+## What running into a gantry costs. Rocks do NOT use this — each model carries
+## its own damage, because the tall one is the obstacle you are meant to go around
+## rather than clear (see Rock.MODELS).
+const FRAME_DAMAGE: int = 1
+const GANTRY_CHANCE: float = 0.20
 ## Chance that an occupied lane holds a boulder instead of people. Rocks are the
 ## main thing that costs HP, so this is the difficulty dial.
 ##
 ## Read as a DISTANCE, and remember there are three lanes. Rows sit 18-28m apart
 ## and occupy 1 or 2 lanes, so:
 ##     spacing = 23 / (1.5 * ROCK_CHANCE)
-## which at 0.25 is one rock every 61m of track — but only a third of them land
-## in the lane the train is actually in, so one every ~184m needs answering.
+## which at 0.30 is one rock every 51m of track — but only a third of them land
+## in the lane the train is actually in, so one every ~153m needs answering.
 ## Rocks, gantries and people share the same lane budget (a third lane is always
 ## left clear, which is the fairness guarantee), so this cannot exceed
 ## 1 - GANTRY_CHANCE without emptying the track of people entirely.
-const ROCK_CHANCE: float = 0.25
+const ROCK_CHANCE: float = 0.30
 
 ## CONSCIENCE, not health. Hitting people costs this and nothing else; hitting
 ## rock costs health and nothing else. The two are deliberately separate axes:
@@ -509,9 +509,11 @@ func _shuffled_lanes() -> Array[int]:
 ## collision can charge both pools — a gantry post takes half a life AND kills
 ## the person roped to it.
 ##
-##   rock    one life. The obstacle the run is lost to.
-##   post    one life, and the whole frame comes down with the body on it, so it
-##           is also a person hit.
+##   rock    one life, or two for the upright model. The obstacle the run is
+##           lost to.
+##   frame   one life, and the whole thing comes down with the body on it, so it
+##           is also a person hit. Reached by a post when changing lanes, or by
+##           the crossbeam when jumping high enough.
 ##   gantry  the hanging person, reached by jumping at a gantry in your own lane.
 ##           The timber is untouched, so it costs conscience only.
 ##   victim  a person on the rails. Conscience only.
@@ -528,14 +530,15 @@ func _on_train_hit(kind: String, obstacle: Area3D) -> void:
 			# reads as one collision.
 			if _train.invulnerable_for > 0.0:
 				return
-			lives = maxi(lives - STRUCTURE_DAMAGE, 0)
+			# Per rock, not per class: the upright one costs two.
+			lives = maxi(lives - obstacle.damage, 0)
 			_train.grant_invulnerability()
 			if obstacle.has_method("strike"):
 				obstacle.strike(speed)
-		"post":
+		"frame":
 			if _train.invulnerable_for > 0.0:
 				return
-			lives = maxi(lives - STRUCTURE_DAMAGE, 0)
+			lives = maxi(lives - FRAME_DAMAGE, 0)
 			_train.grant_invulnerability()
 			# strike() reports whether THIS call flung the body. A person already
 			# torn off by an earlier clip must not be charged twice.

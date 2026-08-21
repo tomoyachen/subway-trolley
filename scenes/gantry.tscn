@@ -26,10 +26,17 @@ size = Vector3(1.3, 0.6, 1.2)
 ; CHANGING LANES at its position, not just jumping. Passing it grounded and in
 ; lane is still completely clear: the train is 1.6 wide, so at a lane centre it
 ; spans +/-0.8 against posts starting at 1.15.
+; The crossbeam, which had no collision at all — it was mesh only, so the train
+; flew straight through the top of the frame and only ever registered the person
+; hanging under it. Inset from the 2.7 x 0.26 x 0.24 mesh so nothing is stopped
+; by air.
+[sub_resource type="BoxShape3D" id="BoxShape3D_beam"]
+size = Vector3(2.6, 0.22, 0.2)
+
 [sub_resource type="BoxShape3D" id="BoxShape3D_post"]
 size = Vector3(0.3, 3.4, 0.3)
 
-[node name="Gantry" type="Area3D" groups=["gantry_post", "obstacle"]]
+[node name="Gantry" type="Area3D" groups=["gantry_frame", "obstacle"]]
 script = ExtResource("1_gantry")
 
 ; The timber and the rope strand live together under Frame so an impact can
@@ -61,20 +68,26 @@ surface_material_override/0 = SubResource("Mat_steel")
 [node name="Body" type="Node3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.15, 0)
 
-; The person hangs on their OWN Area3D. Two areas, not one area with three
-; shapes: hitting timber and hitting the person have different consequences —
-; half a life plus the frame coming down, versus conscience alone — and a single
-; area can only report "something on this gantry was touched".
+; The person hangs on their OWN Area3D. Two areas, not one area with several
+; shapes: hitting timber and hitting the person have different consequences — a
+; life plus the frame coming down, versus conscience alone — and a single area can
+; only report "something on this gantry was touched".
 ;
-; Both cases are reachable, which is what makes the distinction worth having. At
-; a lane centre the train is 1.6 wide against posts starting at 1.15, so a jump
-; into a gantry in your own lane reaches ONLY the body. Touching a post takes
-; being off-centre, i.e. changing lanes through it.
+; The frame is reachable three ways, and the body hangs BELOW the beam (2.15-2.75
+; against 2.79-3.05), so the windows nest:
+;   grounded and centred   nothing at all
+;   a shallow jump         the body only, and the timber stays standing
+;   a full jump            the beam as well, so the frame comes down
+;   changing lanes         a post, at any height
 [node name="Hanging" type="Area3D" parent="." groups=["gantry_body", "obstacle"]]
 
 [node name="Shape" type="CollisionShape3D" parent="Hanging"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.45, 0)
 shape = SubResource("BoxShape3D_bar")
+
+[node name="ShapeBeam" type="CollisionShape3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.92, 0)
+shape = SubResource("BoxShape3D_beam")
 
 [node name="ShapePostLeft" type="CollisionShape3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.3, 1.36, 0)

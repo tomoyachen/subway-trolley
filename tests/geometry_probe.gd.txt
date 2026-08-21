@@ -91,20 +91,22 @@ func _overlaps(g: String) -> bool:
 	return false
 
 ## Rocks are a POOL, so a plain _place() picks one at random and the overlap
-## cases below pass or fail by luck: the flat boulder is 0.567 tall and the
-## upright one 1.071, so a train height that clears one need not clear the other.
-## Every rock case pins the TALLEST model — if the hardest one is answerable, the
-## rest are.
-func _place_tallest_rock(x: float) -> Node3D:
-	var tallest := 0
-	for i in Rock.MODELS.size():
-		if float(Rock.MODELS[i]["top"]) > float(Rock.MODELS[tallest]["top"]):
-			tallest = i
+## cases pass or fail by luck — the models differ in height by more than a train
+## roof. Every rock case pins the model it means to test.
+func _place_rock(index: int, x: float) -> Node3D:
 	var n := load("res://scenes/rock.tscn").instantiate() as Node3D
-	n.model_index = tallest
+	n.model_index = index
 	n.position = Vector3(x, 0.0, 0.0)
 	_main.get_node("Obstacles").add_child(n)
 	return n
+
+## The first rock declared jumpable. The pool deliberately holds both kinds now:
+## a flat boulder you can clear, and an upright one you are meant to go around.
+func _jumpable_rock() -> int:
+	for i in Rock.MODELS.size():
+		if bool(Rock.MODELS[i]["jumpable"]):
+			return i
+	return 0
 
 func _place(p: String, x: float) -> Node3D:
 	var n := load(p).instantiate() as Node3D
@@ -228,43 +230,56 @@ func _physics_process(_d: float) -> void:
 		24:
 			_place("res://scenes/gantry.tscn", 0.0)
 		26:
-			# A gantry is two areas now. Grounded and centred, the train must miss
-			# BOTH: the body is overhead and the posts are outside its width.
+			# A gantry is two areas. Grounded and centred the train must miss BOTH:
+			# the body and the beam are overhead, the posts outside its width.
 			_check(not _overlaps("gantry_body"), "grounded train CLEARS the hanging person")
-			_check(not _overlaps("gantry_post"), "grounded train CLEARS the posts")
+			_check(not _overlaps("gantry_frame"), "grounded train CLEARS the frame")
 			_clear()
-			_train.position = Vector3(0, 0.4, 0)
+			# A SHALLOW jump. The body hangs at 2.15-2.75 and the beam sits above
+			# it at 2.79-3.05, so a train roof between those two reaches the person
+			# and nothing else — this is the window where a hit costs conscience
+			# without costing health.
+			_train.position = Vector3(0, 0.6, 0)
 		28:
 			_place("res://scenes/gantry.tscn", 0.0)
 		30:
-			_check(_overlaps("gantry_body"), "train at y=0.4 HITS the hanging person")
-			# The distinction the split exists for: jumping at a gantry in your own
-			# lane reaches the person and NOT the timber, so it costs conscience
-			# without costing health.
-			_check(not _overlaps("gantry_post"),
-				"and still misses the posts, so a jump can take the person alone")
+			_check(_overlaps("gantry_body"), "a shallow jump HITS the hanging person")
+			_check(not _overlaps("gantry_frame"),
+				"and misses the frame, so it can take the person alone")
+			_clear()
+			# A FULL jump reaches the beam. The beam had no collision at all until
+			# this was fixed: the train flew through the top of the frame and only
+			# ever registered the person underneath, so a gantry could never cost a
+			# life unless you clipped a post while changing lanes.
+			_train.position = Vector3(0, 1.2, 0)
+		32:
+			_place("res://scenes/gantry.tscn", 0.0)
+		34:
+			_check(_overlaps("gantry_frame"), "a full jump HITS the crossbeam")
+			_check(_overlaps("gantry_body"),
+				"and the person too, since the body hangs below the beam")
 			_clear()
 			_train.position = Vector3(0, 0, 0)
-		32:
-			_place_tallest_rock(0.0)
-		34:
-			_check(_overlaps("rock"), "grounded train HITS the tallest rock")
-			_clear()
-			# A rock costs a life, so it MUST be answerable by a jump as well as a
-			# lane change — otherwise a boulder in the lane you are committed to is
-			# unavoidable damage. 1.2 is inside the real arc, which peaks at 3.47.
-			_train.position = Vector3(0, 1.2, 0)
 		36:
-			_place_tallest_rock(0.0)
+			_place_rock(_jumpable_rock(), 0.0)
 		38:
-			_check(not _overlaps("rock"), "jumped train CLEARS the tallest rock")
+			_check(_overlaps("rock"), "grounded train HITS a rock")
+			_clear()
+			# The JUMPABLE rock must actually be clearable by a jump, or a boulder
+			# in the lane you are committed to is unavoidable damage. 1.2 is inside
+			# the real arc, which peaks at 3.47.
+			_train.position = Vector3(0, 1.2, 0)
+		40:
+			_place_rock(_jumpable_rock(), 0.0)
+		42:
+			_check(not _overlaps("rock"), "a jump CLEARS the jumpable rock")
 			_clear()
 			_train.lane = 2
 			_train.position = Vector3(3.0, 0, 0)
-		40:
-			_place_tallest_rock(0.0)
-		42:
-			_check(not _overlaps("rock"), "adjacent lane CLEARS the tallest rock")
+		44:
+			_place_rock(_jumpable_rock(), 0.0)
+		46:
+			_check(not _overlaps("rock"), "adjacent lane CLEARS a rock")
 			_clear()
 			_train.lane = 1
 			_train.position = Vector3(0, 0, 0)
@@ -384,27 +399,20 @@ func _check_rock() -> void:
 			"%s: no air above it (hitbox top %.3f vs drawn %.3f)" % [name, top, drawn.end.y])
 		# The hitbox is turned with the model, so it must fit the model's own
 		# footprint rather than its axis-aligned bounds.
-		_check(box.x <= float(Rock.MODELS[index]["wide"]) * Rock.ROCK_SCALE + 0.001
-				and box.z <= float(Rock.MODELS[index]["deep"]) * Rock.ROCK_SCALE + 0.001,
+		var model_scale: float = float(Rock.MODELS[index]["scale"])
+		_check(box.x <= float(Rock.MODELS[index]["wide"]) * model_scale + 0.001
+				and box.z <= float(Rock.MODELS[index]["deep"]) * model_scale + 0.001,
 			"%s: hitbox inside the model footprint (%.2f/%.2f)" % [name, box.x, box.z])
 		_check(box.x < Track.LANE_X[1] - Track.LANE_X[0]
 				and box.z < Track.LANE_X[1] - Track.LANE_X[0],
 			"%s: hitbox cannot reach the next lane" % name)
-		# Every rock must be answerable by a jump as well as a lane change, or a
-		# boulder in the lane you are committed to is unavoidable damage. The apex
-		# puts the train's floor at 3.47, so the margin is enormous — what this
-		# guards against is a future model tall enough to be un-jumpable.
 		_check(top < _jump_peak,
-			"%s: a jump can clear it (top %.3f vs apex %.3f)" % [name, top, _jump_peak])
+			"%s: below the jump apex (top %.3f vs %.3f)" % [name, top, _jump_peak])
 		# Clearing it at the apex is not the same as clearing it in practice. A
 		# taller rock is above the train's floor for less of the arc, so the window
 		# shrinks with height — and further with the obstacle's length along the
 		# track. Slack is smallest at BASE_SPEED (a slow train spends longer
 		# alongside), so that is what this measures.
-		#
-		# Same 7-frame bar as a one-person row. Six frames at 60Hz is not a
-		# window a player can hit, and the whole point of a rock being jumpable
-		# is that the jump is a real option rather than a theoretical one.
 		var hull: Vector3 = ((_train.get_node("Area/Shape") as CollisionShape3D).shape
 			as BoxShape3D).size
 		var window: float = _airborne_window(top)
@@ -412,8 +420,22 @@ func _check_rock() -> void:
 		var slack: float = window - overlap
 		print("         above it %.3fs, overlapping %.3fs -> slack %.3fs (%.1f frames)" % [
 			window, overlap, slack, slack * 60.0])
-		_check(slack > 7.0 / 60.0,
-			"%s: jumpable with real timing (%.1f frames of slack)" % [name, slack * 60.0])
+		# Held to the bar for its declared ROLE, in both directions.
+		#
+		# A jumpable rock gets the same 7-frame bar as a one-person row: six frames
+		# at 60Hz is not a window a player can hit, so anything under it is a jump
+		# that exists only on paper.
+		#
+		# An un-jumpable one is asserted to be genuinely UNDER that bar. Without
+		# that half, a scale nudged down for looks could quietly turn a go-around
+		# obstacle back into a jumpable one, and the only symptom would be that the
+		# game got easier.
+		if bool(Rock.MODELS[index]["jumpable"]):
+			_check(slack > 7.0 / 60.0,
+				"%s: jumpable with real timing (%.1f frames)" % [name, slack * 60.0])
+		else:
+			_check(slack < 7.0 / 60.0,
+				"%s: NOT jumpable, must be gone around (%.1f frames)" % [name, slack * 60.0])
 		rock.free()
 
 ## Seconds the train spends with its floor above `height` during one jump.

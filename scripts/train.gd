@@ -175,8 +175,8 @@ func _on_area_entered(area: Area3D) -> void:
 	# A gantry reports as two different things, because it IS two things: a timber
 	# structure and a person roped to it, on separate areas.
 	var kind := "victim"
-	if area.is_in_group("gantry_post"):
-		kind = "post"
+	if area.is_in_group("gantry_frame"):
+		kind = "frame"
 	elif area.is_in_group("gantry_body"):
 		kind = "gantry"
 	elif area.is_in_group("rock"):
