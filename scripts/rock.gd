@@ -23,10 +23,10 @@ extends Area3D
 ## Re-measure `top`/`wide`/`deep` when adding one — tests read these numbers.
 const MODELS: Array[Dictionary] = [
 	{"scene": preload("res://assets/kenney/nature/rock_largeD.glb"),
-		"top": 0.5183, "wide": 1.0688, "deep": 1.0303, "scale": 1.18,
+		"top": 0.5183, "wide": 1.0688, "deep": 1.0303, "scale": 1.50,
 		"jumpable": true, "damage": 1},
 	{"scene": preload("res://assets/kenney/nature/rock_tallA.glb"),
-		"top": 0.9459, "wide": 0.9831, "deep": 0.6832, "scale": 3.20,
+		"top": 0.9459, "wide": 0.9831, "deep": 0.6832, "scale": 3.00,
 		"jumpable": false, "damage": 2},
 ]
 
@@ -36,18 +36,21 @@ const MODELS: Array[Dictionary] = [
 ## Height decides how much of the jump arc the train spends above an obstacle, so
 ## height is what makes a rock jumpable or not:
 ##
-##   rock_largeD  1.18 -> drawn 0.61 high, about 10 frames of slack at base speed.
-##                Comfortably clearable, so a boulder in the lane you are
-##                committed to is never unavoidable damage.
-##   rock_tallA   3.20 -> drawn 3.03 high, over half again the train's 1.90 roof.
-##                Unjumpable at any speed, so it is answered by the lever rather
-##                than the jump — the same grammar the gantry already uses. Fair
-##                because a row never fills all three lanes, so a clear lane
+##   rock_largeD  1.50 -> drawn 0.78 high, 7.8 frames of slack at base speed.
+##                Clearable, so a boulder in the lane you are committed to is
+##                never unavoidable damage — but this is NEAR THE CEILING. The bar
+##                is 7 frames and 1.6 would fall under it, so this one cannot grow
+##                much further without becoming a second go-around rock.
+##   rock_tallA   3.00 -> drawn 2.84 high, half again the train's 1.90 roof.
+##                -13.4 frames at base speed and still under the bar at MAX_SPEED,
+##                so it is unjumpable at every speed and answered by the lever
+##                rather than the jump — the same grammar the gantry already uses.
+##                Fair because a row never fills all three lanes, so a clear lane
 ##                always exists.
-##                At this size it is WIDER than a lane (3.15 drawn against 3.0
-##                spacing), so it visually overlaps the neighbouring track. It
-##                still cannot HIT a train there — see the probe, which checks the
-##                real bound rather than a lane's width.
+##                It is nearly as wide as a lane (2.95 drawn against 3.0 spacing)
+##                and spills onto the neighbouring track visually. It still cannot
+##                HIT a train there — the probe checks the real bound (lane
+##                spacing minus the train's half width) rather than a lane's width.
 ##
 ## `jumpable` states which of the two a model is, so the geometry probe can hold
 ## each to the right bar instead of one bar that would have to be wrong for one of
