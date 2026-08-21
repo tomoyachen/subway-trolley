@@ -98,6 +98,25 @@ godot --headless --export-debug "Android" "build/subway-trolley.apk"
   完全渲染不出来（满屏 `Couldn't present to Vulkan queue`，黑屏），真机低端设备也有风险。
 - **必须开 `textures/vram_compression/import_etc2_astc`**，否则导出直接被拒。
 - 「签名成功」不等于能跑。装到模拟器上启动、看 `adb logcat` 的 `godot.*ERROR` 计数、截图确认。
+- **首次启动会黑屏几十秒**（模拟器上实测 40 秒编译着色器）。看到 `OnGodotMainLoopStarted` 才算起来了，
+  在那之前截图只会得到全黑，不是渲染坏了。
+
+### 在设备上量卡顿
+
+- **Android 自带的 `Davey!` / `Skipped N frames` 看不到 Godot 的卡顿。** 那两个只监控 Java UI 线程，
+  Godot 在自己的 GL 线程上渲染，所以游戏卡成 5 fps 时这两个指标依然一条不报。
+- 真实数据用 SurfaceFlinger 的呈现时间戳：`dumpsys SurfaceFlinger --list` 找到
+  `...(BLAST)#NNN` 那个图层（**图层名里带空格和括号，要写进脚本 push 到设备上跑**，直接
+  `adb shell` 会被 sh 解析报错；还要把结尾的 ` parentId=...` 去掉），再
+  `dumpsys SurfaceFlinger --latency "<layer>"`。第二列是实际呈现时间（ns），差分就是真实帧间隔。
+  缓冲区只存 128 帧（60fps 下约 2 秒），所以要每秒轮询一次累积。
+- 游戏侧配一个临时探针，长帧时把 `Performance.get_monitor()` 的对象数/绘制调用/内存一起打出来，
+  才能区分「生成障碍造成的」和「环境造成的」。**先确认游戏真的在跑** —— 我有两次量到的是
+  停在结算画面的静止场景（`obstacles`/`draws` 一个数都不变就是信号）。
+- **`emulator -no-snapshot-save` 会在退出时丢弃安装的 APK。** 我因此把「关音频后不卡了」归功于
+  关音频，其实那次跑的是被还原出来的旧包。装完包别重启模拟器，或者重启后重新安装再测。
+- 模拟器的音频 HAL 每分钟报几百次 `pcm_writei ... I/O error`，**这是常态噪音，不是卡顿原因** ——
+  流畅的那次也照样报 430 次。
 
 ## `git checkout <file>` 曾经在这里毁过一个文件
 
