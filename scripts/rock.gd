@@ -26,7 +26,7 @@ const MODELS: Array[Dictionary] = [
 		"top": 0.5183, "wide": 1.0688, "deep": 1.0303, "scale": 1.18,
 		"jumpable": true, "damage": 1},
 	{"scene": preload("res://assets/kenney/nature/rock_tallA.glb"),
-		"top": 0.9459, "wide": 0.9831, "deep": 0.6832, "scale": 2.00,
+		"top": 0.9459, "wide": 0.9831, "deep": 0.6832, "scale": 3.20,
 		"jumpable": false, "damage": 2},
 ]
 
@@ -39,14 +39,15 @@ const MODELS: Array[Dictionary] = [
 ##   rock_largeD  1.18 -> drawn 0.61 high, about 10 frames of slack at base speed.
 ##                Comfortably clearable, so a boulder in the lane you are
 ##                committed to is never unavoidable damage.
-##   rock_tallA   2.00 -> drawn 1.89 high, which is the train's own roof height.
-##                At base speed the jump window is GONE, not merely tight: this
-##                one is answered by the lever, not the jump, which is the same
-##                grammar the gantry already uses. Fair because a row never fills
-##                all three lanes, so a clear lane always exists.
-##                Note it does become jumpable at high speed — the train spends
-##                less time alongside — so late in a run it turns back into a
-##                choice. That is a curve, not a bug.
+##   rock_tallA   3.20 -> drawn 3.03 high, over half again the train's 1.90 roof.
+##                Unjumpable at any speed, so it is answered by the lever rather
+##                than the jump — the same grammar the gantry already uses. Fair
+##                because a row never fills all three lanes, so a clear lane
+##                always exists.
+##                At this size it is WIDER than a lane (3.15 drawn against 3.0
+##                spacing), so it visually overlaps the neighbouring track. It
+##                still cannot HIT a train there — see the probe, which checks the
+##                real bound rather than a lane's width.
 ##
 ## `jumpable` states which of the two a model is, so the geometry probe can hold
 ## each to the right bar instead of one bar that would have to be wrong for one of

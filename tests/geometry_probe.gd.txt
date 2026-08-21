@@ -381,6 +381,8 @@ func _check_facing() -> void:
 ## They cost the same life but keep their own real sizes, so each one needs its
 ## own check — a random pick would measure one and call the pool covered.
 func _check_rock() -> void:
+	var hull_width: float = ((_train.get_node("Area/Shape") as CollisionShape3D).shape
+		as BoxShape3D).size.x
 	for index in Rock.MODELS.size():
 		var rock: Node3D = load("res://scenes/rock.tscn").instantiate()
 		rock.model_index = index
@@ -403,9 +405,16 @@ func _check_rock() -> void:
 		_check(box.x <= float(Rock.MODELS[index]["wide"]) * model_scale + 0.001
 				and box.z <= float(Rock.MODELS[index]["deep"]) * model_scale + 0.001,
 			"%s: hitbox inside the model footprint (%.2f/%.2f)" % [name, box.x, box.z])
-		_check(box.x < Track.LANE_X[1] - Track.LANE_X[0]
-				and box.z < Track.LANE_X[1] - Track.LANE_X[0],
-			"%s: hitbox cannot reach the next lane" % name)
+		# The real bound, derived rather than eyeballed: a rock centred in one lane
+		# must not reach a train centred in the next one. That is
+		# lane_spacing - train_half_width, not the lane's own width — the old
+		# "narrower than a lane" check was a proxy that happened to hold while the
+		# rocks were small, and it would now reject a rock that is perfectly safe.
+		var lane_gap: float = Track.LANE_X[1] - Track.LANE_X[0]
+		var reach: float = lane_gap - hull_width * 0.5
+		_check(box.x * 0.5 < reach and box.z * 0.5 < reach,
+			"%s: cannot reach a train in the next lane (%.2f vs %.2f)" % [
+				name, box.x * 0.5, reach])
 		_check(top < _jump_peak,
 			"%s: below the jump apex (top %.3f vs %.3f)" % [name, top, _jump_peak])
 		# Clearing it at the apex is not the same as clearing it in practice. A
