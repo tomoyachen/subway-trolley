@@ -24,7 +24,7 @@ RAIL_X_OFFSET = 0.425    # measured wheel-tread centre
 RAIL_WIDTH = 0.11
 RAIL_HEIGHT = 0.16
 
-OUT = Path(__file__).resolve().parent.parent / "subway-trolley" / "scenes" / "rail_transition.tscn"
+OUT = Path(__file__).resolve().parent.parent / "scenes" / "rail_transition.tscn"
 
 
 def smoothstep(u: float) -> float:

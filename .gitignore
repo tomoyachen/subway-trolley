@@ -1,9 +1,9 @@
 # Godot 4+ — official .gitignore (godotengine/godot recommended)
-*/.godot/
-*/android/
-*/export.cfg
-*/export_presets.cfg
-*/*.translation
+.godot/
+android/
+export.cfg
+export_presets.cfg
+*.translation
 
 # Build artifacts
 build/

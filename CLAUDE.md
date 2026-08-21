@@ -2,14 +2,19 @@
 
 ## 项目结构
 
-- `subway-trolley/` — **主项目**：3D 无限跑酷，玩家开地铁躲轨道上的人。见 `subway-trolley/README.md`
-- `godot-demo/` — 环境验证用的 2D 小 demo，留作参考，不再开发
-- `.mcp.json` — 项目级 MCP 配置
-- `.claude/settings.json` — 只读 MCP 工具已加入 allowlist
+**仓库根目录就是 Godot 工程**（`project.godot` 在这一层），没有嵌套子文件夹。
 
-引擎：Godot 4.7.2（`godot` 已在 PATH 上，指向 `/Applications/Godot.app`）
+- `scenes/` `scripts/` `assets/` `ui/` — 游戏本体：3D 无限跑酷，玩家开地铁躲轨道上的人
+- `tests/` — 无头探针模板，见下
+- `tools/` — 烘焙弯轨资源的脚本
+- `addons/godot_mcp/` — 由 npx 安装，不要手改
+- `build/` — APK 输出（已 gitignore）
+- `.mcp.json` / `.claude/settings.json` — MCP 配置，只读工具已加入 allowlist
 
-两个工程都装了 `addons/godot_mcp/`（由 npx 安装，不要手改）。MCP 一次只能服务一个打开的编辑器。
+引擎：Godot 4.7.2（`godot` 已在 PATH 上，指向 `/Applications/Godot.app`）。
+玩法说明见 `README.md`。
+
+MCP 一次只能服务一个打开的编辑器。
 
 ## Node 版本坑
 
@@ -17,7 +22,7 @@ godot-mcp 要求 Node ≥ 20，但这台机器 PATH 里 nvm 默认解析到 **v1
 所以 `.mcp.json` 显式指向 `/opt/homebrew/bin/npx` 并覆盖 `PATH`。命令行跑 npx 相关的东西也要带上：
 
 ```bash
-PATH="/opt/homebrew/bin:/usr/bin:/bin" /opt/homebrew/bin/npx -y @satelliteoflove/godot-mcp@4 --install-addon ./<project>
+PATH="/opt/homebrew/bin:/usr/bin:/bin" /opt/homebrew/bin/npx -y @satelliteoflove/godot-mcp@4 --install-addon .
 ```
 
 ## 工作流
@@ -28,7 +33,7 @@ MCP 工具用于文件改不了的事：编辑器状态、运行游戏、截图�
 ### 静态检查（不需要编辑器）
 
 ```bash
-cd subway-trolley && godot --headless --import
+godot --headless --import
 ```
 
 导入干净退出即通过。唯一可忽略的报错是 `Failed to start server on 127.0.0.1:6550: Already in use`（另一个编辑器占着端口）。
@@ -38,7 +43,7 @@ cd subway-trolley && godot --headless --import
 写一个临时 `_probe.gd` + `_probe.tscn`（Node 根，`_physics_process` 里做状态机断言），跑：
 
 ```bash
-cd subway-trolley && godot --headless res://_probe.tscn --quit-after 400000
+godot --headless res://_probe.tscn --quit-after 400000
 ```
 
 两个已经踩过的坑：
@@ -48,11 +53,11 @@ cd subway-trolley && godot --headless res://_probe.tscn --quit-after 400000
 
 跑完记得删掉 `_probe.*`。探针 `.tscn` 的根节点**不要写 `parent=null`** —— 那是非法的，会让 Godot 直接段错误崩溃，而且报的 backtrace 指向 Metal 着色器，完全误导。
 
-`subway-trolley/tests/geometry_probe.*.txt` 是现成的模板，可以直接抄。
+`tests/geometry_probe.*.txt` 是现成的模板，可以直接抄。
 
 ### 测试自己会骗人
 
-这个项目里已经出现过八次「测试是绿的但量的东西不对」，全部记下来：
+这个项目里已经出现过九次「测试是绿的但量的东西不对」，全部记下来：
 
 1. 拿**包围盒**对齐车轮 —— 轮毂盖比踏面更靠外且悬空，按包围盒放的钢轨在轨道外侧。要按「触到网格最低点的那段几何」算。
 2. 视觉标记（1.1×1.1 正方形）把人物完全包住，导致「居中」断言量的是标记而不是人，**检测不到它本该检测的 bug**。要只量目标子树。
@@ -84,7 +89,7 @@ MCP 连不上时：确认编辑器打开的是**你要操作的那个工程**，
 ## Android 打包
 
 ```bash
-cd subway-trolley && godot --headless --export-debug "Android" "../build/subway-trolley.apk"
+godot --headless --export-debug "Android" "build/subway-trolley.apk"
 ```
 
 - 需要 **JDK 17**（Godot 4.2+ 要求，本机 brew 已有；编辑器设置 `export/android/java_sdk_path`）。
@@ -94,14 +99,14 @@ cd subway-trolley && godot --headless --export-debug "Android" "../build/subway-
 - **必须开 `textures/vram_compression/import_etc2_astc`**，否则导出直接被拒。
 - 「签名成功」不等于能跑。装到模拟器上启动、看 `adb logcat` 的 `godot.*ERROR` 计数、截图确认。
 
-## 这个仓库还没有任何 commit —— `git checkout <file>` 是地雷
+## `git checkout <file>` 曾经在这里毁过一个文件
 
-所有文件都只是 `git add` 过（index 里是很早的版本），**没有一次 commit**。所以
-`git checkout -- <file>` 不是「撤销未提交的改动」，而是**把文件回滚到几百行之前的旧版本**，
-工作区里那份就没了。我用它当「撤销临时改动」用，一次性清掉了 `person_body.gd` 里
-造型、蒙皮测量、手臂剔除的全部内容。
+现在有 baseline commit 了（`7005992`），所以 `git checkout -- <file>` 恢复的是上一次提交的版本，
+行为正常。但在那之前，仓库里**一次 commit 都没有**，index 里躺着很早的 `git add` 版本 ——
+我拿它当「撤销临时改动」用，一次性清掉了 `person_body.gd` 里造型、蒙皮测量、手臂剔除的全部内容。
 
-要撤销临时改动，先 `cp` 备份再改，或者直接把改动反向写回去。
+所以规矩不变：**撤销临时改动不要用 `git checkout`**，先 `cp` 备份再改，或者把改动反向写回去。
+`git checkout` 丢掉的是所有未提交的工作，它不知道哪些是「临时的」。
 
 （那次是从 `~/.claude/projects/.../*.jsonl` 里把这个文件的 Write 基线 + 后续所有
 Edit/Bash 改动按时间顺序重放出来救回的，并用会话里几次 Read 的行号快照逐行校验过
