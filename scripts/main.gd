@@ -20,7 +20,13 @@ const SPEED_GAIN_PER_METER: float = 0.004
 ## that could ever move the number; with coins buying lives back at
 ## COINS_PER_LIFE and the magnet hoovering up coins, ten meant a run effectively
 ## could not be lost, and every individual person stopped mattering.
+## Hearts, and therefore also the number of pips the HUD draws.
 const START_LIVES: int = 5
+## Damage per structure. Half a heart for a post is what makes clipping the
+## timber a different mistake from taking a boulder head-on rather than a
+## cheaper version of the same one — and it is why `lives` is fractional.
+const ROCK_DAMAGE: float = 1.0
+const POST_DAMAGE: float = 0.5
 const GANTRY_CHANCE: float = 0.28
 ## Chance that an occupied lane holds a boulder instead of people. Rocks are the
 ## only thing that costs HP, so this is the real difficulty dial.
@@ -172,7 +178,7 @@ const RAIL_Y: float = -0.08
 
 var speed: float = BASE_SPEED
 var distance: float = 0.0
-var lives: int = START_LIVES
+var lives: float = float(START_LIVES)
 var coins: int = 0
 var coin_multiplier: int = 1
 ## People run down this run. NOT derivable from lives: coins buy lives back, so
@@ -491,22 +497,54 @@ func _shuffled_lanes() -> Array[int]:
 
 # --- damage, mercy frames and pickups ---
 
-## Rocks cost health, people cost conscience. Nothing costs both.
+## Structures cost health, people cost conscience. Nothing costs both, and one
+## collision can charge both pools — a gantry post takes half a life AND kills
+## the person roped to it.
+##
+##   rock    1 life. The obstacle the run is lost to.
+##   post    half a life, and the whole frame comes down with the body on it, so
+##           it is also a person hit.
+##   gantry  the hanging person, reached by jumping at a gantry in your own lane.
+##           The timber is untouched, so it costs conscience only.
+##   victim  a person on the rails. Conscience only.
 func _on_train_hit(kind: String, obstacle: Area3D) -> void:
 	if is_game_over:
 		return
-	if kind == "rock":
-		# Mercy frames exist ONLY for rocks, because only rocks can end the run.
-		# Two boulders landing within the window would take two lives for what
-		# reads as one collision.
-		if _train.invulnerable_for > 0.0:
-			return
-		lives = maxi(lives - 1, 0)
-		_train.grant_invulnerability()
-	else:
-		# Both other kinds are people — one tied to the rails, one strung up on a
-		# frame. NO invulnerability check: a person under the train is a person
-		# hit, always. Mercy frames protect the train, not the conscience.
+	# The scroll speed drives every launch, so debris reads as thrown forward at
+	# any speed rather than dropping straight down.
+	var hit_a_person := false
+	match kind:
+		"rock":
+			# Mercy frames exist only for damage, because only damage ends the
+			# run. Two boulders inside the window would take two lives for what
+			# reads as one collision.
+			if _train.invulnerable_for > 0.0:
+				return
+			lives = maxf(lives - ROCK_DAMAGE, 0.0)
+			_train.grant_invulnerability()
+			if obstacle.has_method("strike"):
+				obstacle.strike(speed)
+		"post":
+			if _train.invulnerable_for > 0.0:
+				return
+			lives = maxf(lives - POST_DAMAGE, 0.0)
+			_train.grant_invulnerability()
+			# strike() reports whether THIS call flung the body. A person already
+			# torn off by an earlier clip must not be charged twice.
+			hit_a_person = obstacle.strike(speed)
+		"gantry":
+			# The body area only. Its parent owns the animation, because the
+			# timber has to stay standing.
+			var frame: Node = obstacle.get_parent()
+			hit_a_person = frame.strike_body(speed)
+		_:
+			hit_a_person = true
+			if obstacle.has_method("strike"):
+				obstacle.strike(speed)
+
+	if hit_a_person:
+		# NO invulnerability check on this branch: a person under the train is a
+		# person hit, always. Mercy frames protect the train, not the conscience.
 		people_hit += 1
 		morality = maxi(morality - MORALITY_PER_PERSON, 0)
 
@@ -515,13 +553,9 @@ func _on_train_hit(kind: String, obstacle: Area3D) -> void:
 	_clean_coins = 0
 	coin_multiplier = 1
 	_shake = HIT_SHAKE
-	if obstacle.has_method("strike"):
-		# Pass the scroll speed: the launch is computed relative to it so the
-		# debris reads as thrown forward at any speed.
-		obstacle.strike(speed)
 	_audio.play_hit(kind)
 	_hud.flash_hit(kind, lives)
-	if lives <= 0:
+	if lives <= 0.0:
 		_game_over()
 
 func _on_lane_changed(from_x: float, to_x: float) -> void:
@@ -574,8 +608,11 @@ func _on_coin_collected(coin: Area3D) -> void:
 ## unclaimed at full health.
 func _grant_owed_lives() -> void:
 	var healed := 0
-	while coins >= _next_heal_at and lives < START_LIVES:
-		lives += 1
+	while coins >= _next_heal_at and lives < float(START_LIVES):
+		# A heal tops up to the next WHOLE heart. Handing back exactly 1.0 from
+		# 4.5 would overflow the bar, and clamping it would silently swallow the
+		# half a player is owed.
+		lives = minf(floorf(lives) + 1.0, float(START_LIVES))
 		_next_heal_at += COINS_PER_LIFE
 		healed += 1
 	if healed > 0:
@@ -596,7 +633,7 @@ func _mcp_state() -> Dictionary:
 	return {
 		"distance_m": snappedf(distance, 0.01),
 		"speed": snappedf(speed, 0.01),
-		"lives": lives,
+		"lives": snappedf(lives, 0.01),
 		"max_lives": START_LIVES,
 		"coins": coins,
 		"people_hit": people_hit,

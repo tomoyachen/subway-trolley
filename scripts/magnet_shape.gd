@@ -16,12 +16,16 @@ extends Node3D
 ## has to spring from the leg centres or there is a visible kink at the joint.
 const HALF_SPAN: float = 0.21
 const BAR_RADIUS: float = 0.085
-const LEG_LENGTH: float = 0.44
+## Short legs on purpose. At 0.44 the whole thing stood 0.80 tall against 0.59
+## wide — a ratio of 1.36, which reads as a tuning fork or an upside-down U. A
+## horseshoe magnet is about as wide as it is tall, so the legs only need to be
+## long enough to show below the arc: 0.24 puts the ratio at 0.97.
+const LEG_LENGTH: float = 0.24
 ## Where the legs end and the arc begins.
 const SHOULDER_Y: float = 0.22
 ## Silver pole tips. A plain red U still reads as a letter; the two-tone ends are
-## what say "magnet".
-const TIP_LENGTH: float = 0.15
+## what say "magnet". Shortened with the legs to keep the same proportion.
+const TIP_LENGTH: float = 0.11
 ## Eight segments over 180 degrees is 22.5 degrees per joint — at this size the
 ## facets are well under a pixel of deviation, and it matches the chunky look of
 ## everything else in the scene.

@@ -209,13 +209,21 @@ func _physics_process(_d: float) -> void:
 		24:
 			_place("res://scenes/gantry.tscn", 0.0)
 		26:
-			_check(not _overlaps("gantry"), "grounded train CLEARS gantry")
+			# A gantry is two areas now. Grounded and centred, the train must miss
+			# BOTH: the body is overhead and the posts are outside its width.
+			_check(not _overlaps("gantry_body"), "grounded train CLEARS the hanging person")
+			_check(not _overlaps("gantry_post"), "grounded train CLEARS the posts")
 			_clear()
 			_train.position = Vector3(0, 0.4, 0)
 		28:
 			_place("res://scenes/gantry.tscn", 0.0)
 		30:
-			_check(_overlaps("gantry"), "train at y=0.4 HITS gantry")
+			_check(_overlaps("gantry_body"), "train at y=0.4 HITS the hanging person")
+			# The distinction the split exists for: jumping at a gantry in your own
+			# lane reaches the person and NOT the timber, so it costs conscience
+			# without costing health.
+			_check(not _overlaps("gantry_post"),
+				"and still misses the posts, so a jump can take the person alone")
 			_clear()
 			_train.position = Vector3(0, 0, 0)
 		32:

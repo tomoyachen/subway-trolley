@@ -14,6 +14,9 @@ extends Node
 ##   * a rock never touches morality
 ##   * mercy frames cover rocks (only rocks can end the run) and pointedly do
 ##     NOT cover people — a body one frame after a boulder still counts
+##   * a gantry is TWO obstacles: clipping a post costs half a life AND kills the
+##     person roped to it, while jumping into the person alone costs conscience
+##     only and leaves the timber standing
 ##   * the run ends when lives hit zero, and morality hitting zero does nothing
 ##   * people_saved counts people the train got PAST untouched: once each, never
 ##     one it ran over, never one still ahead, and never a rock
@@ -23,7 +26,7 @@ var _train: Node3D
 var _fails := 0
 var _case := 0
 var _frames := 0
-var _lives_at_start := 0
+var _lives_at_start := 0.0
 var _morality_at_start := 0
 var _saved_at_start := 0
 var _hits_at_start := 0
@@ -31,8 +34,17 @@ var _swerved := false
 ## Sampled while the row is still ahead of the train, to prove the tally is not
 ## just "everything that has ever spawned".
 var _saved_in_flight := -1
+## The gantry THIS case built. Main keeps spawning rows throughout the window, so
+## "is there a standing gantry?" finds someone else's and passes for the wrong
+## reason — which it did, on both gantry cases, until this was pinned down.
+var _subject: Node3D = null
+## Sampled every frame while the subject still exists. A standing frame scrolls
+## past the train and despawns like any other obstacle, so asking "does it still
+## exist?" at the end of the window cannot tell "never hit" from "knocked down" —
+## both are gone by then.
+var _subject_stood := true
 
-const LAST_CASE := 8
+const LAST_CASE := 11
 
 func _ready() -> void:
 	_main = load("res://scenes/main.tscn").instantiate()
@@ -59,6 +71,19 @@ func _row(lane: int, count: int, z: float) -> void:
 		v.position = Vector3(Track.LANE_X[lane], 0.0, z + offset)
 		_main.get_node("Obstacles").add_child(v)
 
+func _gantry(lane: int, z: float) -> Node3D:
+	return _gantry_x(Track.LANE_X[lane], z)
+
+## Placed by X rather than by lane, because the "clipped a post" case is easier
+## to build by moving the GANTRY than by moving the train: Main re-centres the
+## train on its lane every single frame, so forcing position.x from a probe is
+## silently undone before the overlap is ever tested.
+func _gantry_x(x: float, z: float) -> Node3D:
+	var g: Node3D = load("res://scenes/gantry.tscn").instantiate()
+	g.position = Vector3(x, 0.0, z)
+	_main.get_node("Obstacles").add_child(g)
+	return g
+
 func _rock(lane: int, z: float) -> void:
 	var r: Node3D = load("res://scenes/rock.tscn").instantiate()
 	r.position = Vector3(Track.LANE_X[lane], 0.0, z)
@@ -80,6 +105,8 @@ func _begin() -> void:
 	_saved_at_start = _main.people_saved
 	_hits_at_start = _main.people_hit
 	_saved_in_flight = -1
+	_subject = null
+	_subject_stood = true
 	match _case:
 		0:
 			_row(1, 3, -30.0)
@@ -114,9 +141,30 @@ func _begin() -> void:
 			# case would be testing case 3 again.
 			for i in _main.START_LIVES + 2:
 				_rock(1, -30.0 - float(i) * 22.0)
+		9:
+			# Grounded train, gantry in lane. The posts sit at +/-1.15 against a
+			# 1.6-wide train, so a lane centre passes clean through: no post, and
+			# the body is overhead. Nothing at all should happen.
+			_subject = _gantry(1, -30.0)
+		10:
+			# Jumping into the person. Body only: conscience, no life, and the
+			# frame must still be standing afterwards.
+			_subject = _gantry(1, -30.0)
+		11:
+			# Clipping a post. The gantry is offset by exactly its post spacing, so
+			# its LEFT post lands on the centre of the train's lane — the same
+			# geometry a lane change passes through, without fighting Main over
+			# the train's x.
+			_subject = _gantry_x(Track.LANE_X[1] + 1.3, -30.0)
 
 func _physics_process(_d: float) -> void:
 	_frames += 1
+	if _subject != null and is_instance_valid(_subject):
+		_subject_stood = not _subject.struck
+	if _case == 10:
+		# Held airborne rather than jumped: a real jump would have to be timed,
+		# and this case is about attribution, not timing.
+		_train.position.y = 1.2
 	# 100 frames is ~23m of track against a 30m head start, so the row is still
 	# provably ahead of the train here.
 	if _frames == 100 and _saved_in_flight < 0:
@@ -124,7 +172,7 @@ func _physics_process(_d: float) -> void:
 	# Case 8 has to cover START_LIVES boulders 22m apart, which is 110m+ of track.
 	if _frames < (900 if _case == 8 else 400):
 		return
-	var lost: int = _lives_at_start - _main.lives
+	var lost: float = _lives_at_start - _main.lives
 	var moral: int = _morality_at_start - _main.morality
 	var saved: int = _main.people_saved - _saved_at_start
 	var hit: int = _main.people_hit - _hits_at_start
@@ -164,8 +212,25 @@ func _physics_process(_d: float) -> void:
 		7:
 			_check(saved == 0, "a rock that passes is not a person spared (got %d)" % saved)
 		8:
-			_check(_main.lives == 0, "boulders can end the run (lives %d)" % _main.lives)
+			_check(_main.lives == 0.0, "boulders can end the run (lives %.1f)" % _main.lives)
 			_check(_main.is_game_over, "and the run actually ended")
+		9:
+			_check(is_zero_approx(lost) and hit == 0,
+				"a gantry passed grounded and in lane is completely clear (lost %.1f, hit %d)" % [
+					lost, hit])
+		10:
+			_check(is_zero_approx(lost), "the hanging person costs NO life (lost %.1f)" % lost)
+			_check(hit == 1, "the hanging person is counted (got %d)" % hit)
+			_check(moral == per, "and costs conscience (%d)" % moral)
+			_check(_frame_standing(), "the timber is still standing")
+		11:
+			_check(absf(lost - _main.POST_DAMAGE) < 0.001,
+				"a post costs %.1f life (lost %.1f)" % [_main.POST_DAMAGE, lost])
+			# The point of splitting the gantry: the post takes health AND the
+			# person it was holding, in one collision.
+			_check(hit == 1, "the person roped to it is counted too (got %d)" % hit)
+			_check(moral == per, "and costs conscience (%d)" % moral)
+			_check(not _frame_standing(), "the frame came down")
 	_case += 1
 	if _case > LAST_CASE:
 		_report_ledger()
@@ -173,6 +238,13 @@ func _physics_process(_d: float) -> void:
 		get_tree().quit()
 		return
 	_begin()
+
+## Whether THIS case's gantry is still standing. Reads its own `struck` flag
+## rather than eyeballing a position, so a frame mid-flight cannot pass for one
+## that never moved — and a freed node counts as down, since only a struck frame
+## deletes itself on the debris timer.
+func _frame_standing() -> bool:
+	return _subject_stood
 
 ## Conscience is a LEDGER, not a health bar: it must survive coin healing, it
 ## must not end the run when it empties, and it must not be derivable from lives.

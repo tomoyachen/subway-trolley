@@ -28,7 +28,10 @@ const FALL: float = 26.0
 ## past the train" despawn rule and needs its own lifetime.
 const STRUCK_LIFETIME: float = 1.8
 
+## The frame is down. Separate from body_struck: the person can be torn off while
+## the timber still stands, and then the posts remain a hazard.
 var struck: bool = false
+var body_struck: bool = false
 
 var _frame_velocity: Vector3 = Vector3.ZERO
 var _frame_spin: Vector3 = Vector3.ZERO
@@ -99,9 +102,12 @@ func _hang_from_beam() -> void:
 ##
 ## `world_speed` is how fast the world is scrolling: debris has to outrun the
 ## train, not merely stop, or it appears to hang in front of it.
-func strike(world_speed: float) -> void:
+## A POST went under the train: the whole structure comes down, and whoever was
+## roped to it comes down with it. Returns true if THIS call is what flung the
+## body, so a person already torn off by an earlier clip is not charged twice.
+func strike(world_speed: float) -> bool:
 	if struck:
-		return
+		return false
 	struck = true
 	# Godot refuses to flip monitorable during signal emission.
 	set_deferred("monitorable", false)
@@ -110,6 +116,27 @@ func strike(world_speed: float) -> void:
 	_frame_spin = Vector3(
 		randf_range(-1.0, 1.0), randf_range(-0.4, 0.4), randf_range(-1.0, 1.0)
 	).normalized() * FRAME_SPIN
+	if body_struck:
+		return false
+	_fling_body(world_speed)
+	return true
+
+## Only the PERSON was hit — the train went over the top and never touched a
+## post. The timber stays standing, and its posts stay dangerous; the body is
+## torn off the rope. Returns true if this call is what flung it.
+func strike_body(world_speed: float) -> bool:
+	if body_struck:
+		return false
+	# Only the body's own area stops monitoring. The frame is untouched, so
+	# clipping a post afterwards must still register.
+	var hanging := get_node_or_null("Hanging") as Area3D
+	if hanging != null:
+		hanging.set_deferred("monitorable", false)
+	_fling_body(world_speed)
+	return true
+
+func _fling_body(world_speed: float) -> void:
+	body_struck = true
 	_body_velocity = Vector3(
 		randf_range(-BODY_SIDE, BODY_SIDE), BODY_LAUNCH_UP,
 		-(world_speed + BODY_FORWARD_BOOST))
@@ -117,16 +144,21 @@ func strike(world_speed: float) -> void:
 		randf_range(-1.0, 1.0), randf_range(-1.0, 1.0), randf_range(-1.0, 1.0)
 	).normalized() * BODY_SPIN
 
+## The two pieces animate INDEPENDENTLY, because they can be knocked loose
+## independently. A body-only hit leaves the timber standing, and a standing
+## frame must keep scrolling and despawning like any other obstacle instead of
+## deleting itself on the debris timer.
 func _physics_process(delta: float) -> void:
-	if not struck:
+	if struck:
+		_struck_for += delta
+		if _struck_for >= STRUCK_LIFETIME:
+			queue_free()
+			return
+		_frame_velocity.y -= FALL * delta
+		_frame.position += _frame_velocity * delta
+		_frame.rotation += _frame_spin * delta
+	if not body_struck:
 		return
-	_struck_for += delta
-	if _struck_for >= STRUCK_LIFETIME:
-		queue_free()
-		return
-	_frame_velocity.y -= FALL * delta
-	_frame.position += _frame_velocity * delta
-	_frame.rotation += _frame_spin * delta
 	_body_velocity.y -= FALL * delta
 	_body.position += _body_velocity * delta
 	_body.rotation += _body_spin * delta

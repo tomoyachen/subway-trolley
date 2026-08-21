@@ -49,8 +49,11 @@ func set_speed(speed: float, base_speed: float, max_speed: float) -> void:
 		(speed - base_speed) / maxf(max_speed - base_speed, 0.001), 0.0, 1.0)
 	_rolling.pitch_scale = lerpf(BASE_ROLL_PITCH, MAX_ROLL_PITCH, t)
 
+## Structure or flesh. A gantry POST and a rock are both "the train hit
+## something solid"; the hanging person and someone on the rails are both bodies.
 func play_hit(kind: String) -> void:
-	_play(hit_gantry if kind == "gantry" else hit_body, 0.0)
+	var structural := kind == "post" or kind == "rock"
+	_play(hit_gantry if structural else hit_body, 0.0)
 
 func play_coin(multiplier: int) -> void:
 	# Pitch climbs with the multiplier: the streak becomes audible, which is the
