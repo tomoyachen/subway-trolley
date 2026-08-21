@@ -90,6 +90,22 @@ func _overlaps(g: String) -> bool:
 			return true
 	return false
 
+## Rocks are a POOL, so a plain _place() picks one at random and the overlap
+## cases below pass or fail by luck: the flat boulder is 0.567 tall and the
+## upright one 1.071, so a train height that clears one need not clear the other.
+## Every rock case pins the TALLEST model — if the hardest one is answerable, the
+## rest are.
+func _place_tallest_rock(x: float) -> Node3D:
+	var tallest := 0
+	for i in Rock.MODELS.size():
+		if float(Rock.MODELS[i]["top"]) > float(Rock.MODELS[tallest]["top"]):
+			tallest = i
+	var n := load("res://scenes/rock.tscn").instantiate() as Node3D
+	n.model_index = tallest
+	n.position = Vector3(x, 0.0, 0.0)
+	_main.get_node("Obstacles").add_child(n)
+	return n
+
 func _place(p: String, x: float) -> Node3D:
 	var n := load(p).instantiate() as Node3D
 	n.position = Vector3(x, 0.0, 0.0)
@@ -230,25 +246,25 @@ func _physics_process(_d: float) -> void:
 			_clear()
 			_train.position = Vector3(0, 0, 0)
 		32:
-			_place("res://scenes/rock.tscn", 0.0)
+			_place_tallest_rock(0.0)
 		34:
-			_check(_overlaps("rock"), "grounded train HITS rock")
+			_check(_overlaps("rock"), "grounded train HITS the tallest rock")
 			_clear()
-			# The rock is the only obstacle that costs a life, so it MUST be
-			# answerable by a jump as well as a lane change — otherwise a boulder
-			# in the lane you are committed to is unavoidable damage.
-			_train.position = Vector3(0, 0.95, 0)
+			# A rock costs a life, so it MUST be answerable by a jump as well as a
+			# lane change — otherwise a boulder in the lane you are committed to is
+			# unavoidable damage. 1.2 is inside the real arc, which peaks at 3.47.
+			_train.position = Vector3(0, 1.2, 0)
 		36:
-			_place("res://scenes/rock.tscn", 0.0)
+			_place_tallest_rock(0.0)
 		38:
-			_check(not _overlaps("rock"), "jumped train CLEARS rock")
+			_check(not _overlaps("rock"), "jumped train CLEARS the tallest rock")
 			_clear()
 			_train.lane = 2
 			_train.position = Vector3(3.0, 0, 0)
 		40:
-			_place("res://scenes/rock.tscn", 0.0)
+			_place_tallest_rock(0.0)
 		42:
-			_check(not _overlaps("rock"), "adjacent lane CLEARS rock")
+			_check(not _overlaps("rock"), "adjacent lane CLEARS the tallest rock")
 			_clear()
 			_train.lane = 1
 			_train.position = Vector3(0, 0, 0)

@@ -100,6 +100,21 @@ const ROPE_BANDS: Array[float] = [0.18, 0.5, 0.82]
 ## arms are folded across the crotch.
 const ARM_BONES: Array[String] = ["arm-left", "arm-right"]
 
+## Slack around each band, PER BAND, in model-local units.
+##
+## 0.022 was a skin-tight fit measured off the mesh and looked pinched — rope has
+## thickness and a real binding leaves a little air — so the hips and chest sit at
+## 0.038.
+##
+## The shins are tighter on purpose. Their band is not wide because of the arms
+## (those are excluded, see ARM_BONES); it is wide because on these chibi
+## proportions the two legs side by side genuinely measure about the same as the
+## hips — 0.149 against 0.151 model-local. True, and it still looks wrong: an
+## ankle rope drawn the same size as the one round the torso reads as a mistake.
+## 0.028 brings that ring to 0.50 along the track against the hips' 0.53, which is
+## the smallest it goes before it starts cutting into the legs.
+const CLEARANCE: Array[float] = [0.028, 0.038, 0.038]
+
 ## Lays a standing character flat across the rails: the local up-axis becomes
 ## world X (head-to-toe across the track) and local depth becomes world Y (body
 ## thickness becomes height).
@@ -195,19 +210,17 @@ static func _add_rope(model: Node3D, slabs: Array) -> void:
 	# In the body's own space the long axis IS local Y, which is also the torus
 	# axis — so no rotation is needed at all, only a per-axis scale to match the
 	# slice. That simplification is the point of working in the body's frame.
-	#
-	# 0.022 was a skin-tight fit measured off the mesh, and it looked pinched:
-	# rope has thickness and a real binding leaves a little slack.
-	const CLEARANCE := 0.038
-	for slab in slabs:
+	for i in slabs.size():
+		var slab: Dictionary = slabs[i]
+		var clearance: float = CLEARANCE[mini(i, CLEARANCE.size() - 1)]
 		var ring := MeshInstance3D.new()
 		ring.mesh = _rope_mesh
 		ring.material_override = _rope_material
 		ring.transform = Transform3D(
 			Basis(
-				Vector3((float(slab["x_half"]) + CLEARANCE) / _rope_mesh.outer_radius, 0.0, 0.0),
+				Vector3((float(slab["x_half"]) + clearance) / _rope_mesh.outer_radius, 0.0, 0.0),
 				Vector3(0.0, 1.0, 0.0),
-				Vector3(0.0, 0.0, (float(slab["z_half"]) + CLEARANCE) / _rope_mesh.outer_radius)),
+				Vector3(0.0, 0.0, (float(slab["z_half"]) + clearance) / _rope_mesh.outer_radius)),
 			Vector3(float(slab["x_centre"]), float(slab["y"]), float(slab["z_centre"])))
 		rope.add_child(ring)
 
