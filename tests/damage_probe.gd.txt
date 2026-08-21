@@ -17,7 +17,8 @@ extends Node
 ##   * a gantry is TWO obstacles: clipping a post costs half a life AND kills the
 ##     person roped to it, while jumping into the person alone costs conscience
 ##     only and leaves the timber standing
-##   * the run ends when lives hit zero, and morality hitting zero does nothing
+##   * conscience is exactly (spared - run down), so it can go negative, and no
+##     value of it ends the run
 ##   * people_saved counts people the train got PAST untouched: once each, never
 ##     one it ran over, never one still ahead, and never a rock
 
@@ -118,14 +119,13 @@ func _begin() -> void:
 	_frames = 0
 	_swerved = false
 	_main.lives = _main.START_LIVES
-	_main.morality = _main.MORALITY_START
 	_main.is_game_over = false
 	_train.invulnerable_for = 0.0
 	_train.lane = 1
 	_train.position = Vector3(Track.LANE_X[1], 0.0, 0.0)
 	_train.controls_enabled = false
 	_lives_at_start = _main.lives
-	_morality_at_start = _main.morality
+	_morality_at_start = _main.morality()
 	_saved_at_start = _main.people_saved
 	_hits_at_start = _main.people_hit
 	_saved_in_flight = -1
@@ -206,19 +206,17 @@ func _physics_process(_d: float) -> void:
 	if _frames < (900 if _case == 8 else 400):
 		return
 	var lost: int = _lives_at_start - _main.lives
-	var moral: int = _morality_at_start - _main.morality
+	var moral: int = _morality_at_start - _main.morality()
 	var saved: int = _main.people_saved - _saved_at_start
 	var hit: int = _main.people_hit - _hits_at_start
-	var per: int = _main.MORALITY_PER_PERSON
 	match _case:
 		0:
 			_check(lost == 0, "ploughing 3 people costs NO life (lost %d)" % lost)
 			_check(hit == 3, "all 3 bodies counted (got %d)" % hit)
-			_check(moral == 3 * per, "3 people cost 3x conscience (%d, expected %d)" % [
-				moral, 3 * per])
+			_check(moral == 3, "3 people cost 3 conscience (%d)" % moral)
 		1:
 			_check(lost == 0, "one person costs no life (lost %d)" % lost)
-			_check(moral == per, "one person costs one share of conscience (%d)" % moral)
+			_check(moral == 1, "one person costs one conscience (%d)" % moral)
 		2:
 			_check(lost == 1, "the flat boulder costs 1 life (lost %d)" % lost)
 			_check(moral == 0, "a rock costs NO conscience (lost %d)" % moral)
@@ -230,8 +228,7 @@ func _physics_process(_d: float) -> void:
 			# The point of the case: mercy frames are for the train, not the
 			# conscience. Bodies hit during them still count.
 			_check(hit == 2, "people hit during rock mercy frames still count (got %d)" % hit)
-			_check(moral == 2 * per, "and still cost conscience (%d, expected %d)" % [
-				moral, 2 * per])
+			_check(moral == 2, "and still cost conscience (%d)" % moral)
 		5:
 			_check(_saved_in_flight == 0,
 				"people ahead of the train are not spared yet (counted %d)" % _saved_in_flight)
@@ -254,8 +251,14 @@ func _physics_process(_d: float) -> void:
 		10:
 			_check(lost == 0, "the hanging person costs NO life (lost %d)" % lost)
 			_check(hit == 1, "the hanging person is counted (got %d)" % hit)
-			_check(moral == per, "and costs conscience (%d)" % moral)
+			_check(moral == 1, "and costs conscience (%d)" % moral)
 			_check(_frame_standing(), "the timber is still standing")
+			# The frame passing untouched must NOT then count that same person as
+			# spared. It did: the tally read the timber's `struck` flag, so a
+			# shallow jump scored the body as killed AND saved, and with
+			# conscience defined as a difference the death cancelled itself out.
+			_check(saved == 0,
+				"a person torn off a standing frame is not also counted as saved (got %d)" % saved)
 		12:
 			_check(lost == 2, "the upright rock costs 2 lives (lost %d)" % lost)
 			_check(hit == 0, "and is still not a person (people_hit %+d)" % hit)
@@ -265,7 +268,7 @@ func _physics_process(_d: float) -> void:
 			# The point of splitting the gantry: the post takes health AND the
 			# person it was holding, in one collision.
 			_check(hit == 1, "the person roped to it is counted too (got %d)" % hit)
-			_check(moral == per, "and costs conscience (%d)" % moral)
+			_check(moral == 1, "and costs conscience (%d)" % moral)
 			_check(not _frame_standing(), "the frame came down")
 	_case += 1
 	if _case > LAST_CASE:
@@ -282,22 +285,32 @@ func _physics_process(_d: float) -> void:
 func _frame_standing() -> bool:
 	return _subject_stood
 
-## Conscience is a LEDGER, not a health bar: it must survive coin healing, it
-## must not end the run when it empties, and it must not be derivable from lives.
+## Conscience is a LEDGER, not a health bar: it is exactly the difference between
+## the two counters, coins cannot buy it back, and no value of it ends the run.
 func _report_ledger() -> void:
 	_clear()
 	_main.is_game_over = false
 	_main.lives = _main.START_LIVES - 2
-	_main.morality = 0
 	_main.coins = _main.COINS_PER_LIFE * 2
 	_main._next_heal_at = _main.COINS_PER_LIFE
 	var hits_before: int = _main.people_hit
+	var moral_before: int = _main.morality()
 	_main._grant_owed_lives()
-	print("[ledger] people_hit=%d morality=%d lives=%d/%d" % [
-		_main.people_hit, _main.morality, _main.lives, _main.START_LIVES])
+	print("[ledger] saved=%d hit=%d conscience=%d lives=%d/%d" % [
+		_main.people_saved, _main.people_hit, _main.morality(),
+		_main.lives, _main.START_LIVES])
+	_check(_main.morality() == _main.people_saved - _main.people_hit,
+		"conscience is exactly spared minus run down")
 	_check(_main.people_hit == hits_before, "healing does not erase the body count")
-	_check(_main.morality == 0, "healing does not buy conscience back")
-	_check(not _main.is_game_over, "an empty conscience does not end the run")
+	_check(_main.morality() == moral_before, "healing does not buy conscience back")
+	_check(not _main.is_game_over, "no amount of conscience ends the run")
 	_check(_main.people_hit > 0, "the body count recorded the run's hits")
 	_check(_main.START_LIVES - _main.lives != _main.people_hit,
 		"body count is not merely lives lost")
+	# Net harm has to be expressible, or "you saved nobody and killed twelve" and
+	# "you saved twelve and killed twelve" would score the same.
+	var saved_before: int = _main.people_saved
+	_main.people_saved = 0
+	_main.people_hit = 5
+	_check(_main.morality() == -5, "conscience can go negative (%d)" % _main.morality())
+	_main.people_saved = saved_before

@@ -48,14 +48,13 @@ const ROCK_CHANCE: float = 0.30
 ## instead of three" was just an efficiency play, indistinguishable from any other
 ## runner's damage avoidance.
 ##
-## Zero is NOT a lose condition. Running out of conscience does not stop the
-## train; it is the number the run is judged by afterwards.
+## Zero is NOT a lose condition, and neither is negative. Conscience does not stop
+## the train; it is the number the run is judged by afterwards.
 ##
 ## Deliberately NOT on the HUD. A live counter turns it into a resource to
 ## manage, and this is meant to be a tally you are confronted with at the end —
 ## the officer's line is where it surfaces.
-const MORALITY_START: int = 100
-const MORALITY_PER_PERSON: int = 5
+
 const COIN_SPACING: float = 3.2
 
 ## Coin placement weights. Coins used to go ONLY in the lane a row left clear,
@@ -192,8 +191,20 @@ var coin_multiplier: int = 1
 ## People run down this run. NOT derivable from lives: coins buy lives back, so
 ## START_LIVES - lives undercounts every run that ever healed.
 var people_hit: int = 0
-## Conscience left. Only people move it, and only downward.
-var morality: int = MORALITY_START
+## Conscience: everyone the train got past alive, minus everyone it ran down.
+##
+## DERIVED, not accumulated. The first version started at 100 and subtracted 5
+## per body, which made it exactly `100 - 5 * people_hit` — a second copy of a
+## number the game already had, and one that said nothing about the people who
+## were spared. Saving 200 scored the same as saving 3.
+##
+## A function rather than a var for the same reason: a stored total can drift out
+## of step with the two counters it is supposed to summarise, and there is nothing
+## it could offer in exchange.
+##
+## Negative is meaningful — it means the run did net harm — so it is not clamped.
+func morality() -> int:
+	return people_saved - people_hit
 ## People the train got past untouched. Counted as they cross PASSED_Z, so it
 ## only ever covers people the player actually had to answer for.
 var people_saved: int = 0
@@ -397,7 +408,16 @@ func _tally_if_passed(node: Node3D) -> void:
 	# on the victim/gantry scripts. A struck body normally flies AWAY from the
 	# camera and never reaches PASSED_Z at all, but the guard is what makes that
 	# a detail of the launch tuning rather than a correctness dependency.
-	if not node.get(&"struck"):
+	#
+	# A gantry carries TWO flags, and the right one is body_struck: the timber can
+	# still be standing after a shallow jump has torn the person off it, and
+	# reading `struck` there counted that person as spared as well as killed. With
+	# conscience defined as saved minus hit, the two cancelled and the death
+	# vanished from the ledger entirely.
+	var spared: Variant = node.get(&"body_struck")
+	if spared == null:
+		spared = node.get(&"struck")
+	if not spared:
 		people_saved += 1
 
 # --- spawning ---
@@ -557,7 +577,6 @@ func _on_train_hit(kind: String, obstacle: Area3D) -> void:
 		# NO invulnerability check on this branch: a person under the train is a
 		# person hit, always. Mercy frames protect the train, not the conscience.
 		people_hit += 1
-		morality = maxi(morality - MORALITY_PER_PERSON, 0)
 
 	# Any hit wipes the multiplier. Without this, ploughing through a row is free
 	# whenever the player is already out of conscience.
@@ -645,8 +664,7 @@ func _mcp_state() -> Dictionary:
 		"max_lives": START_LIVES,
 		"coins": coins,
 		"people_hit": people_hit,
-		"morality": morality,
-		"max_morality": MORALITY_START,
+		"morality": morality(),
 		"people_saved": people_saved,
 		"magnet_left": snappedf(magnet_left, 0.01),
 		"coin_multiplier": coin_multiplier,
