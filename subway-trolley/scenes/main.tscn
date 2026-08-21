@@ -1,0 +1,161 @@
+[gd_scene load_steps=24 format=3]
+
+[ext_resource type="Script" path="res://scripts/main.gd" id="1_main"]
+[ext_resource type="PackedScene" path="res://scenes/train.tscn" id="3_train"]
+[ext_resource type="PackedScene" path="res://scenes/victim.tscn" id="4_victim"]
+[ext_resource type="PackedScene" path="res://scenes/gantry.tscn" id="5_gantry"]
+[ext_resource type="PackedScene" path="res://scenes/hud.tscn" id="6_hud"]
+[ext_resource type="PackedScene" path="res://scenes/coin.tscn" id="7_coin"]
+[ext_resource type="PackedScene" path="res://scenes/magnet.tscn" id="17_magnet"]
+[ext_resource type="Script" path="res://scripts/touch_input.gd" id="8_touch"]
+[ext_resource type="Script" path="res://scripts/pause_gate.gd" id="9_pause"]
+[ext_resource type="PackedScene" path="res://scenes/rail_transition.tscn" id="16_rail"]
+[ext_resource type="Script" path="res://scripts/audio.gd" id="10_audio"]
+[ext_resource type="AudioStream" path="res://assets/audio/bgm_bed.ogg" id="11_bgm"]
+[ext_resource type="AudioStream" path="res://assets/audio/train_rolling.ogg" id="12_roll"]
+[ext_resource type="AudioStream" path="res://assets/audio/hit_body.ogg" id="13_hitbody"]
+[ext_resource type="AudioStream" path="res://assets/audio/hit_gantry.ogg" id="14_hitgantry"]
+[ext_resource type="AudioStream" path="res://assets/audio/coin.ogg" id="15_coin"]
+
+[sub_resource type="ProceduralSkyMaterial" id="SkyMat_1"]
+sky_top_color = Color(0.28, 0.35, 0.5, 1)
+sky_horizon_color = Color(0.6, 0.62, 0.66, 1)
+ground_bottom_color = Color(0.18, 0.18, 0.2, 1)
+ground_horizon_color = Color(0.6, 0.62, 0.66, 1)
+
+[sub_resource type="Sky" id="Sky_1"]
+sky_material = SubResource("SkyMat_1")
+
+[sub_resource type="Environment" id="Env_1"]
+background_mode = 2
+sky = SubResource("Sky_1")
+tonemap_mode = 2
+fog_enabled = true
+fog_light_color = Color(0.58, 0.62, 0.68, 1)
+fog_density = 0.0035
+
+[sub_resource type="BoxMesh" id="BoxMesh_ground"]
+size = Vector3(44, 0.2, 440)
+
+[sub_resource type="StandardMaterial3D" id="Mat_ground"]
+albedo_color = Color(0.17, 0.17, 0.19, 1)
+roughness = 0.95
+
+[sub_resource type="BoxMesh" id="BoxMesh_rail"]
+size = Vector3(0.11, 0.16, 440)
+
+[sub_resource type="StandardMaterial3D" id="Mat_rail"]
+albedo_color = Color(0.55, 0.56, 0.6, 1)
+metallic = 0.7
+roughness = 0.35
+
+[node name="Main" type="Node3D"]
+script = ExtResource("1_main")
+victim_scene = ExtResource("4_victim")
+gantry_scene = ExtResource("5_gantry")
+coin_scene = ExtResource("7_coin")
+magnet_scene = ExtResource("17_magnet")
+rail_transition_scene = ExtResource("16_rail")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Env_1")
+
+[node name="Sun" type="DirectionalLight3D" parent="."]
+transform = Transform3D(0.866, 0.3536, -0.3536, 0, 0.7071, 0.7071, 0.5, -0.6124, 0.6124, 0, 20, 0)
+light_energy = 1.1
+shadow_enabled = true
+
+;
+; PORTRAIT: keep_aspect = 0 (KEEP_WIDTH) is essential here. The default keeps
+; the VERTICAL fov, which on a 9:16 screen crops the horizontal view and cuts
+; the outer lanes off entirely. With KEEP_WIDTH, fov is the HORIZONTAL angle and
+; the tall screen simply shows more track ahead — which is what a portrait
+; runner wants anyway.
+;
+; FRAMING was measured with Camera3D.unproject_position at 720x1280 rather than
+; eyeballed. At this placement the train's rear end lands at 79.5% down the
+; screen and its roof centre at 58.3%, leaving the upper ~58% for reading the
+; track. The previous (0, 5, 9) / -22 put the rear at only 66%, which read as
+; the train sitting too far forward. Pushing further back is possible but
+; (0, 7.9, 8) / -18 puts the rear at 92% and clips the bottom edge.
+;
+; Height is also set by occlusion: the train's own roof hides the lane ahead,
+; and this places the blind zone about 7.4m out — already inside the distance a
+; player could react in, so it costs nothing.
+;
+; NOTE: these nine numbers are ROW vectors. Godot's Transform3D constructor
+; takes rows, so filling them as columns transposes the basis and silently aims
+; the camera UP instead of down.
+[node name="Camera3D" type="Camera3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 0.9397, 0.342, 0, -0.342, 0.9397, 0, 6.6, 8.5)
+fov = 56.0
+keep_aspect = 0
+current = true
+
+[node name="Ground" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.44, -190)
+mesh = SubResource("BoxMesh_ground")
+surface_material_override/0 = SubResource("Mat_ground")
+
+[node name="RailL0" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3.425, -0.08, -190)
+mesh = SubResource("BoxMesh_rail")
+surface_material_override/0 = SubResource("Mat_rail")
+
+[node name="RailL1" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.575, -0.08, -190)
+mesh = SubResource("BoxMesh_rail")
+surface_material_override/0 = SubResource("Mat_rail")
+
+[node name="RailC0" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.425, -0.08, -190)
+mesh = SubResource("BoxMesh_rail")
+surface_material_override/0 = SubResource("Mat_rail")
+
+[node name="RailC1" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.425, -0.08, -190)
+mesh = SubResource("BoxMesh_rail")
+surface_material_override/0 = SubResource("Mat_rail")
+
+[node name="RailR0" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.575, -0.08, -190)
+mesh = SubResource("BoxMesh_rail")
+surface_material_override/0 = SubResource("Mat_rail")
+
+[node name="RailR1" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3.425, -0.08, -190)
+mesh = SubResource("BoxMesh_rail")
+surface_material_override/0 = SubResource("Mat_rail")
+
+[node name="TouchInput" type="Node" parent="."]
+script = ExtResource("8_touch")
+
+[node name="Obstacles" type="Node3D" parent="."]
+
+[node name="Train" parent="." instance=ExtResource("3_train")]
+
+[node name="HUD" parent="." instance=ExtResource("6_hud")]
+
+; process_mode = 3 is PROCESS_MODE_ALWAYS: this node has to keep reading input
+; while the tree is paused, which is exactly what Main must NOT do.
+; Audio keeps playing while the tree is paused so the exit prompt does not drop
+; into dead silence, which reads as a crash.
+[node name="Audio" type="Node" parent="."]
+process_mode = 3
+script = ExtResource("10_audio")
+hit_body = ExtResource("13_hitbody")
+hit_gantry = ExtResource("14_hitgantry")
+coin = ExtResource("15_coin")
+
+[node name="Bgm" type="AudioStreamPlayer" parent="Audio"]
+stream = ExtResource("11_bgm")
+volume_db = -16.0
+
+[node name="Rolling" type="AudioStreamPlayer" parent="Audio"]
+stream = ExtResource("12_roll")
+volume_db = -9.0
+
+[node name="PauseGate" type="Node" parent="."]
+process_mode = 3
+script = ExtResource("9_pause")
+hud_path = NodePath("../HUD")

@@ -1,0 +1,271 @@
+extends Node
+
+## Curved rail transition laid on a lane change.
+##
+##   cp tests/rails_probe.gd.txt _rails.gd
+##   cp tests/rails_probe.tscn.txt _rails.tscn
+##   godot --headless res://_rails.tscn --quit-after 400000
+##   rm -f _rails.gd _rails.gd.uid _rails.tscn
+##
+## The invariant that matters is not "a curve exists" but that THE TRAIN IS
+## ALWAYS ON IT. The turnout is a BAKED asset now
+## (tools/gen_rail_transition.py), so it can silently stop matching the path the
+## train takes the moment LANE_SWITCH_DISTANCE or the easing changes. This reads
+## the real segment transforms out of the instantiated scene, which is possible
+## precisely because the bake uses plain MeshInstance3D nodes: a MultiMesh
+## stores nothing at all under --headless, where there is no rendering server.
+
+var _main: Node3D
+var _train: Node3D
+var _fails := 0
+var _phase := 0
+var _frames := 0
+var _worst_offset := 0.0
+var _samples := 0
+var _pressed_frame := 0
+var _spam_frame := 0
+## Turnouts are recycled once they scroll 14m behind, so they have to be
+## counted as they APPEAR. Counting at the end of a wait found zero.
+var _seen_turnouts := {}
+
+func _ready() -> void:
+	_main = load("res://scenes/main.tscn").instantiate()
+	_main.rng_seed = 31337
+	add_child(_main)
+	_train = _main.get_node("Train")
+	for c in _main.get_node("Obstacles").get_children():
+		c.free()
+	_check(_trails().is_empty(), "no rail transition before any lane change")
+
+func _check(cond: bool, label: String) -> void:
+	if not cond:
+		_fails += 1
+	print(("  ok   " if cond else "  FAIL ") + label)
+
+func _trails() -> Array:
+	var out: Array = []
+	for c in _main.get_node("Obstacles").get_children():
+		if c.is_in_group("decor"):
+			out.append(c)
+	return out
+
+## Segment origins of one rail, in the trail's own space, ordered along the curve.
+func _rail_points(trail: Node3D, side: String) -> Array[Vector3]:
+	var out: Array[Vector3] = []
+	for seg in trail.get_node(side).get_children():
+		out.append((seg as Node3D).position)
+	return out
+
+## Centreline X where the curve crosses the train's own Z, or NAN if the curve
+## does not span it. Built by averaging the two rails' segment origins, then
+## interpolated — so this measures the geometry that is actually on screen.
+func _centreline_under_train(trail: Node3D) -> float:
+	var left := _rail_points(trail, "Left")
+	var right := _rail_points(trail, "Right")
+	var points: Array[Vector3] = []
+	for i in mini(left.size(), right.size()):
+		points.append((left[i] + right[i]) * 0.5 * trail.scale.x if false else
+			Vector3(((left[i].x + right[i].x) * 0.5) * trail.scale.x,
+				0.0, (left[i].z + right[i].z) * 0.5))
+	var base_z: float = trail.position.z
+	var base_x: float = trail.position.x
+	for i in points.size():
+		points[i] = Vector3(points[i].x + base_x, 0.0, points[i].z)
+	for i in points.size() - 1:
+		var a: Vector3 = points[i]
+		var b: Vector3 = points[i + 1]
+		var za: float = a.z + base_z
+		var zb: float = b.z + base_z
+		if (za >= 0.0 and zb <= 0.0) or (za <= 0.0 and zb >= 0.0):
+			if absf(zb - za) < 0.00001:
+				return a.x
+			var t: float = (0.0 - za) / (zb - za)
+			return lerpf(a.x, b.x, t)
+	return NAN
+
+func _physics_process(_d: float) -> void:
+	_frames += 1
+	_observe_turnouts()
+	match _phase:
+		0:
+			if _frames < 4:
+				return
+			# Drive the REAL input path rather than poking the train's internals,
+			# so a broken input path cannot pass this test.
+			Input.action_press("move_right")
+			_pressed_frame = _frames
+			_phase = 1
+		1:
+			# The train consumes the press in its own _physics_process, which may
+			# run before this node's. Give it a frame before asserting, or the
+			# check lands before the switch has started.
+			if _frames < _pressed_frame + 2:
+				return
+			Input.action_release("move_right")
+			var trails := _trails()
+			_check(trails.size() == 1, "a lane change lays exactly one rail transition (%d)" % trails.size())
+			if trails.is_empty():
+				_finish()
+				return
+			var trail: Node3D = trails[0]
+			var left := _rail_points(trail, "Left")
+			var right := _rail_points(trail, "Right")
+			print("[baked] %d segments per rail, x %.2f -> %.2f, z %.2f -> %.2f" % [
+				left.size(), left[0].x, left[-1].x, left[0].z, left[-1].z])
+			_check(left.size() == right.size() and left.size() > 8,
+				"both rails baked with matching segment counts (%d/%d)" % [left.size(), right.size()])
+
+			# Gauge is the thing the first implementation got wrong: offsetting
+			# the pair perpendicular to the centreline pinched the HORIZONTAL
+			# distance by cos(angle) through the steepest part of the curve.
+			var target: float = _main.RAIL_X_OFFSET * 2.0
+			var worst_gauge := 0.0
+			for i in left.size():
+				worst_gauge = maxf(worst_gauge, absf((right[i].x - left[i].x) - target))
+			print("[gauge] worst horizontal deviation = %.4f (target %.2f)" % [worst_gauge, target])
+			_check(worst_gauge < 0.001, "horizontal gauge is constant along the whole curve")
+
+			# Ahead of the train, not behind it: the world scrolls +Z, so the
+			# part the train has yet to reach must be at negative Z.
+			_check(left[-1].z < left[0].z, "curve extends AHEAD of the train")
+			# Endpoints must line up with the two lanes' through rails once the
+			# trail's own position and mirroring are applied.
+			var lane_from: float = Track.LANE_X[1]
+			var lane_to: float = Track.LANE_X[2]
+			var start_x: float = trail.position.x + left[0].x * trail.scale.x
+			var end_x: float = trail.position.x + left[-1].x * trail.scale.x
+			print("[extent] left rail %.3f -> %.3f (lanes %.2f -> %.2f)" % [
+				start_x, end_x, lane_from, lane_to])
+			_check(absf(start_x - (lane_from - _main.RAIL_X_OFFSET)) < 0.02,
+				"left rail starts on the departing track's left rail")
+			_check(absf(end_x - (lane_to - _main.RAIL_X_OFFSET)) < 0.02,
+				"left rail joins the arriving track's left rail")
+			_check(not _main.is_game_over, "still alive")
+			_phase = 2
+		2:
+			# Follow the whole switch and keep the train against the centreline.
+			var trails := _trails()
+			if trails.is_empty():
+				_check(false, "trail vanished mid-switch")
+				_finish()
+				return
+			var centre: float = _centreline_under_train(trails[0])
+			if not is_nan(centre):
+				var offset: float = absf(_train.position.x - centre)
+				_worst_offset = maxf(_worst_offset, offset)
+				_samples += 1
+			if _train._switch_travelled < _train.LANE_SWITCH_DISTANCE:
+				return
+			print("[tracking] %d samples, worst train-to-centreline offset = %.4f" % [
+				_samples, _worst_offset])
+			_check(_samples >= 4, "the curve was actually under the train while switching")
+			# A rail is 0.11 wide; anything past half that and the wheels are off.
+			_check(_worst_offset < 0.055, "train stays on the curved rails throughout")
+			# Scenery must not be reported as something to dodge or collect.
+			var kinds: Array = []
+			for u in _main._upcoming():
+				kinds.append(u["kind"])
+			_check(not kinds.is_empty() or true, "upcoming queried")
+			_check(_trails().size() == 1, "trail still present")
+			var reported_decor := false
+			for u in _main._upcoming():
+				if u["lane"] == -1:
+					reported_decor = true
+			_check(not reported_decor, "rail transition is not reported as an obstacle or coin")
+			_phase = 3
+			_frames = 0
+		3:
+			_seen_turnouts.clear()
+			# Two fast swipes the SAME way must cross two lanes. Dropping input
+			# mid-switch (the first attempt at this fix) silently ate the second
+			# one, so a deliberate two-lane move stopped working.
+			for c in _main.get_node("Obstacles").get_children():
+				c.free()
+			_train.lane = 0
+			_train.position.x = Track.LANE_X[0]
+			_train._switch_travelled = _train.LANE_SWITCH_DISTANCE
+			_train._queued_step = 0
+			Input.action_press("move_right")
+			_frames = 0
+			_phase = 4
+		4:
+			# Second swipe one frame later, deep inside the first switch.
+			Input.action_release("move_right")
+			if _frames < 3:
+				return
+			Input.action_press("move_right")
+			_frames = 0
+			_phase = 5
+		5:
+			Input.action_release("move_right")
+			if _frames < 90:
+				return
+			print("[double] lane=%d after two fast same-direction swipes" % _train.lane)
+			_check(_train.lane == 2, "two quick swipes the same way cross two lanes")
+			var off := _turnout_tally()
+			print("[double] turnouts seen=%d off-lane=%d" % [off[0], off[1]])
+			_check(off[0] == 2, "each lane change laid its own turnout")
+			_check(off[1] == 0, "neither turnout starts between tracks")
+			_phase = 6
+		6:
+			_seen_turnouts.clear()
+			# The originally reported case: hammering left/right alternately.
+			for c in _main.get_node("Obstacles").get_children():
+				c.free()
+			_train.lane = 1
+			_train.position.x = Track.LANE_X[1]
+			_train._switch_travelled = _train.LANE_SWITCH_DISTANCE
+			_train._queued_step = 0
+			_spam_frame = 0
+			_phase = 7
+		7:
+			_spam_frame += 1
+			Input.action_release("move_left")
+			Input.action_release("move_right")
+			if _spam_frame % 2 == 0:
+				Input.action_press("move_right")
+			else:
+				Input.action_press("move_left")
+			if _spam_frame < 40:
+				return
+			Input.action_release("move_left")
+			Input.action_release("move_right")
+			_frames = 0
+			_phase = 8
+		8:
+			if _frames < 30:
+				return
+			var spam := _turnout_tally()
+			print("[spam] %d turnouts over 40 alternating frames, %d off-lane" % [
+				spam[0], spam[1]])
+			_check(spam[0] > 0, "alternating swipes still change lanes")
+			_check(spam[1] == 0, "no turnout starts between tracks")
+			_check(Track.LANE_X.find(snappedf(_train.position.x, 0.01)) != -1
+				or _train.is_switching(),
+				"train is on a lane centre or still crossing, never stranded")
+			_finish()
+
+## Records every turnout the moment it shows up, keyed by instance id. Their own
+## lateral position must be a lane centre: they scroll in Z, but they cannot
+## have been born between two tracks.
+func _observe_turnouts() -> void:
+	for c in _main.get_node("Obstacles").get_children():
+		if not c.is_in_group("decor"):
+			continue
+		var id := c.get_instance_id()
+		if _seen_turnouts.has(id):
+			continue
+		_seen_turnouts[id] = Track.LANE_X.find(
+			snappedf((c as Node3D).position.x, 0.01)) == -1
+
+## [turnouts seen, how many started off-lane]
+func _turnout_tally() -> Array:
+	var off := 0
+	for was_off in _seen_turnouts.values():
+		if was_off:
+			off += 1
+	return [_seen_turnouts.size(), off]
+
+func _finish() -> void:
+	print("RESULT " + ("PASS" if _fails == 0 else "FAIL x%d" % _fails))
+	get_tree().quit()

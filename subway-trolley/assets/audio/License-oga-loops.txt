@@ -1,0 +1,3 @@
+30 CC0 SFX loops (rolling.ogg, ambient_01.ogg)
+Source: https://opengameart.org/content/30-cc0-sfx-loops
+License: CC0 1.0 Universal (public domain)

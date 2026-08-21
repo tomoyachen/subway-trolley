@@ -1,0 +1,146 @@
+extends Node
+
+## Does each rope ring actually enclose the body where it sits?
+##
+##   cp tests/rope_probe.gd.txt _wrap.gd
+##   cp tests/rope_probe.tscn.txt _wrap.tscn
+##   godot --headless res://_wrap.tscn --quit-after 100000
+##   rm -f _wrap.gd _wrap.gd.uid _wrap.tscn
+##
+## This exists because eyeballing it was wrong twice. The models differ in both
+## thickness (torso 0.26-0.30) and resting height (chibi heads protrude further
+## than the torso, so on some models the head lands first and lifts the body
+## 0.17 clear of the rails). A shared ring size floated at the shins and cut
+## 0.18 through the outspread arms at the same time.
+##
+## So: slice the character's real vertices at each ring's X position and require
+## the ring to enclose that slab, snugly, on every model.
+
+const SCALE := 1.45
+const SLAB := 0.06
+
+var _fails := 0
+
+func _ready() -> void:
+	for idx in PersonBody.MODELS.size():
+		var holder := Node3D.new()
+		add_child(holder)
+		PersonBody.build(holder, SCALE, idx)
+		var name: String = str(PersonBody.MODELS[idx]["scene"].resource_path).get_file()
+		var verts := _world_verts(holder.get_node("Character"), true)
+		# What the rings are fitted to: torso and legs, no arms. Measuring the
+		# arms here instead is how the rings ended up 83% oversize — the fit and
+		# the assertion have to describe the same object.
+		var core := _world_verts(holder.get_node("Character"), false)
+		# Centre alignment is the placement rule: every model's body centre —
+		# head excluded — must land on the same height, or bodies of different
+		# builds sit at visibly different depths in the track.
+		var body_lo := INF
+		var body_hi := -INF
+		for v in verts:
+			body_lo = minf(body_lo, v.y)
+			body_hi = maxf(body_hi, v.y)
+		var centre: float = (body_lo + body_hi) * 0.5
+		_check(absf(centre - PersonBody.BODY_CENTRE_HEIGHT) < 0.02,
+			"%s body centre at the shared height (%.3f vs %.3f)" % [
+				name, centre, PersonBody.BODY_CENTRE_HEIGHT])
+		print("--- %s (%d verts) ---" % [name, verts.size()])
+		var rings := holder.get_node("Character/Rope").get_children()
+		var ring_sizes: Array[Vector3] = []
+		for r in rings.size():
+			var ring: MeshInstance3D = rings[r]
+			var rb: AABB = ring.global_transform * ring.get_aabb()
+			ring_sizes.append(rb.size)
+			var x: float = ring.global_position.z if false else ring.global_position.x
+			# Body slab at this ring's X.
+			var lo := Vector3(INF, INF, INF)
+			var hi := Vector3(-INF, -INF, -INF)
+			var n := 0
+			for v in core:
+				if absf(v.x - x) > SLAB:
+					continue
+				lo = Vector3(minf(lo.x, v.x), minf(lo.y, v.y), minf(lo.z, v.z))
+				hi = Vector3(maxf(hi.x, v.x), maxf(hi.y, v.y), maxf(hi.z, v.z))
+				n += 1
+			if n == 0:
+				_check(false, "ring %d on %s has body to wrap" % [r, name])
+				continue
+			# Ring opening = its AABB minus the tube thickness on each side.
+			var slack_y: float = minf(lo.y - rb.position.y, rb.end.y - hi.y)
+			var slack_z: float = minf(lo.z - rb.position.z, rb.end.z - hi.z)
+			print("  ring %d x=%+.3f body y=[%.3f,%.3f] z=+/-%.3f | ring y=[%.3f,%.3f] z=+/-%.3f | slack y=%+.3f z=%+.3f" % [
+				r, x, lo.y, hi.y, hi.z, rb.position.y, rb.end.y, rb.end.z, slack_y, slack_z])
+			# Positive slack = the ring encloses the body. Small slack = it hugs
+			# it rather than hovering around it.
+			_check(slack_y > 0.0, "ring %d encloses the body vertically" % r)
+			_check(slack_z > 0.0, "ring %d encloses the body across the track" % r)
+			# The TOP ring is deliberately not fitted to its own slice — the
+			# torso tapers toward the neck, so hugging it there made the topmost
+			# rope look like a thinner rope than the other two. It is raised to
+			# the largest band instead, which necessarily leaves more slack. So
+			# the tightness bound is per-role, and the top ring gets its own
+			# assertion below: EQUAL to the widest ring, not tight on its slab.
+			var limit: float = 0.13 if r == rings.size() - 1 else 0.09
+			_check(slack_y < limit and slack_z < limit,
+				"ring %d hugs the body (y %+.3f z %+.3f, limit %.2f)" % [
+					r, slack_y, slack_z, limit])
+			# The arms hang OUTSIDE the rings by design, so this is reported
+			# rather than forbidden — but it is bounded, because an arm halfway
+			# across the sleepers would mean the pose broke, not that the rope
+			# is tight.
+			var arm_out := 0.0
+			for v in verts:
+				if absf(v.x - x) > SLAB:
+					continue
+				arm_out = maxf(arm_out, maxf(rb.position.z - v.z, v.z - rb.end.z))
+			print("    arms reach %.3f past this ring" % arm_out)
+			_check(arm_out < 0.30, "ring %d: arms hang beside the body, not flung out" % r)
+		# Uniformity, not per-slice tightness: the top ring is sized to the
+		# largest band, so asserting it EQUALS that size is the only check that
+		# can fail if the rule is dropped. "Is it snug on the chest?" cannot —
+		# it was snug before, and that was the bug.
+		var biggest := Vector3.ZERO
+		for i in ring_sizes.size() - 1:
+			biggest = Vector3(maxf(biggest.x, ring_sizes[i].x),
+				maxf(biggest.y, ring_sizes[i].y), maxf(biggest.z, ring_sizes[i].z))
+		var top: Vector3 = ring_sizes[ring_sizes.size() - 1]
+		# ">=" not "==": the raise is to the largest of ALL THREE bands, and on
+		# some models the chest is itself the thickest one, so its own value wins.
+		# The invariant is that the top rope is never the dainty one.
+		_check(top.y >= biggest.y - 0.002 and top.z >= biggest.z - 0.002,
+			"%s top ring is no smaller than the others (%.3f/%.3f vs %.3f/%.3f)" % [
+				name, top.y, top.z, biggest.y, biggest.z])
+	print("RESULT " + ("PASS" if _fails == 0 else "FAIL x%d" % _fails))
+	get_tree().quit()
+
+func _check(cond: bool, label: String) -> void:
+	if not cond:
+		_fails += 1
+	if not cond:
+		print("  FAIL " + label)
+
+## Walks the BODY only. The Rope node is a child of the character now, so it
+## has to be skipped explicitly — including it made every slab measurement come
+## back as the ring's own bounds, and the suite reported a perfect slack of
+## exactly 0.000 while measuring nothing at all.
+## World-space vertices of the POSED body.
+##
+## Walking surface_get_arrays() directly reports the imported BIND POSE — arms
+## straight out — no matter how the skeleton is posed. Measuring that while the
+## rope rings are fitted to the posed body made every ring look wrong: the ones
+## at the legs too loose, the one at the chest too tight. So this reuses the same
+## skinning the production code measures with, which is the only way the two
+## sides of the comparison describe the same object.
+func _world_verts(node: Node, include_arms: bool) -> Array[Vector3]:
+	var out: Array[Vector3] = []
+	var stack: Array = [node]
+	while stack.size() > 0:
+		var cur: Node = stack.pop_back()
+		for c in cur.get_children():
+			stack.append(c)
+		if String(cur.name) == "Rope":
+			continue
+		if String(cur.name) != "Character":
+			continue
+		out.append_array(PersonBody.skinned_world_points(cur as Node3D, false, include_arms))
+	return out

@@ -1,0 +1,354 @@
+[gd_scene load_steps=9 format=3]
+
+[ext_resource type="Script" path="res://scripts/hud.gd" id="1_hud"]
+[ext_resource type="FontVariation" path="res://ui/font_display.tres" id="2_display"]
+[ext_resource type="PackedScene" path="res://scenes/lever_operator.tscn" id="3_lever"]
+[ext_resource type="PackedScene" path="res://scenes/police_arrest.tscn" id="4_police"]
+
+; A flat full-screen tint hid the obstacles the player has to dodge while
+; recovering. A radial gradient keeps the centre clear and only darkens the
+; edges, so it reads as damage without blinding.
+[sub_resource type="Gradient" id="Grad_vignette"]
+offsets = PackedFloat32Array(0.3, 1)
+colors = PackedColorArray(0.85, 0.08, 0.06, 0, 0.85, 0.08, 0.06, 1)
+
+[sub_resource type="GradientTexture2D" id="GT_vignette"]
+gradient = SubResource("Grad_vignette")
+width = 256
+height = 256
+fill = 1
+fill_from = Vector2(0.5, 0.5)
+fill_to = Vector2(1, 0.5)
+
+[sub_resource type="StyleBoxFlat" id="SB_panel"]
+bg_color = Color(0.055, 0.065, 0.085, 0.62)
+corner_radius_top_left = 10
+corner_radius_top_right = 10
+corner_radius_bottom_right = 10
+corner_radius_bottom_left = 10
+
+[sub_resource type="StyleBoxFlat" id="SB_gameover"]
+bg_color = Color(0.06, 0.07, 0.1, 0.93)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.93, 0.27, 0.24, 0.55)
+corner_radius_top_left = 16
+corner_radius_top_right = 16
+corner_radius_bottom_right = 16
+corner_radius_bottom_left = 16
+
+[node name="HUD" type="CanvasLayer"]
+script = ExtResource("1_hud")
+
+; mouse_filter=2 (IGNORE) so this overlay never eats input.
+[node name="Vignette" type="TextureRect" parent="."]
+anchor_right = 1.0
+anchor_bottom = 1.0
+texture = SubResource("GT_vignette")
+expand_mode = 1
+stretch_mode = 0
+mouse_filter = 2
+
+[node name="Stats" type="Panel" parent="."]
+offset_left = 24.0
+offset_top = 20.0
+offset_right = 250.0
+offset_bottom = 142.0
+theme_override_styles/panel = SubResource("SB_panel")
+
+; The unit has to sit in a container next to the number, not at a fixed
+; offset: the distance is 1 to 5 digits wide, so any hard-coded X is wrong for
+; most values (and was left over from the landscape layout, which put it
+; halfway across the panel).
+[node name="Row" type="HBoxContainer" parent="Stats"]
+offset_left = 18.0
+offset_top = 4.0
+offset_right = 214.0
+offset_bottom = 62.0
+theme_override_constants/separation = 5
+
+[node name="Distance" type="Label" parent="Stats/Row"]
+theme_override_fonts/font = ExtResource("2_display")
+theme_override_font_sizes/font_size = 44
+text = "0"
+vertical_alignment = 2
+
+[node name="Unit" type="Label" parent="Stats/Row"]
+theme_override_colors/font_color = Color(0.68, 0.72, 0.78, 1)
+theme_override_font_sizes/font_size = 20
+text = "米"
+vertical_alignment = 2
+
+[node name="Speed" type="Label" parent="Stats"]
+offset_left = 20.0
+offset_top = 60.0
+offset_right = 210.0
+offset_bottom = 88.0
+theme_override_colors/font_color = Color(0.66, 0.71, 0.78, 1)
+theme_override_font_sizes/font_size = 18
+text = "0 km/h"
+
+[node name="Coins" type="Label" parent="Stats"]
+offset_left = 20.0
+offset_top = 88.0
+offset_right = 210.0
+offset_bottom = 118.0
+theme_override_colors/font_color = Color(1, 0.84, 0.36, 1)
+theme_override_font_sizes/font_size = 19
+text = "金币 0"
+
+[node name="Multiplier" type="Label" parent="Stats"]
+offset_left = 120.0
+offset_top = 86.0
+offset_right = 210.0
+offset_bottom = 120.0
+theme_override_colors/font_color = Color(1, 0.72, 0.24, 1)
+theme_override_fonts/font = ExtResource("2_display")
+theme_override_font_sizes/font_size = 26
+text = "×2"
+
+[node name="Lives" type="Panel" parent="."]
+anchor_left = 1.0
+anchor_right = 1.0
+offset_left = -268.0
+offset_top = 20.0
+offset_right = -24.0
+offset_bottom = 78.0
+theme_override_styles/panel = SubResource("SB_panel")
+
+[node name="Caption" type="Label" parent="Lives"]
+offset_left = 18.0
+offset_top = 14.0
+offset_right = 78.0
+offset_bottom = 42.0
+theme_override_colors/font_color = Color(0.68, 0.72, 0.78, 1)
+theme_override_font_sizes/font_size = 18
+text = "生命"
+
+[node name="Pips" type="GridContainer" parent="Lives"]
+offset_left = 84.0
+offset_top = 8.0
+offset_right = 236.0
+offset_bottom = 42.0
+theme_override_constants/h_separation = 3
+theme_override_constants/v_separation = 0
+columns = 5
+
+[node name="Pip1" type="Label" parent="Lives/Pips"]
+theme_override_colors/font_color = Color(0.95, 0.28, 0.3, 1)
+theme_override_font_sizes/font_size = 25
+text = "♥"
+vertical_alignment = 1
+
+[node name="Pip2" type="Label" parent="Lives/Pips"]
+theme_override_colors/font_color = Color(0.95, 0.28, 0.3, 1)
+theme_override_font_sizes/font_size = 25
+text = "♥"
+vertical_alignment = 1
+
+[node name="Pip3" type="Label" parent="Lives/Pips"]
+theme_override_colors/font_color = Color(0.95, 0.28, 0.3, 1)
+theme_override_font_sizes/font_size = 25
+text = "♥"
+vertical_alignment = 1
+
+[node name="Pip4" type="Label" parent="Lives/Pips"]
+theme_override_colors/font_color = Color(0.95, 0.28, 0.3, 1)
+theme_override_font_sizes/font_size = 25
+text = "♥"
+vertical_alignment = 1
+
+[node name="Pip5" type="Label" parent="Lives/Pips"]
+theme_override_colors/font_color = Color(0.95, 0.28, 0.3, 1)
+theme_override_font_sizes/font_size = 25
+text = "♥"
+vertical_alignment = 1
+
+[node name="Operator" type="SubViewportContainer" parent="."]
+anchor_top = 1.0
+anchor_bottom = 1.0
+offset_left = 10.0
+offset_top = -236.0
+offset_right = 246.0
+offset_bottom = -10.0
+mouse_filter = 2
+stretch = true
+
+[node name="Viewport" type="SubViewport" parent="Operator"]
+own_world_3d = true
+transparent_bg = true
+handle_input_locally = false
+size = Vector2i(236, 226)
+render_target_update_mode = 3
+
+[node name="LeverOperator" parent="Operator/Viewport" instance=ExtResource("3_lever")]
+
+[node name="HitLabel" type="Label" parent="."]
+anchor_left = 0.5
+anchor_right = 0.5
+offset_left = -180.0
+offset_top = 132.0
+offset_right = 180.0
+offset_bottom = 184.0
+theme_override_colors/font_color = Color(1, 0.93, 0.9, 1)
+theme_override_colors/font_outline_color = Color(0.32, 0.03, 0.02, 1)
+theme_override_constants/outline_size = 10
+theme_override_fonts/font = ExtResource("2_display")
+theme_override_font_sizes/font_size = 38
+horizontal_alignment = 1
+text = "撞到人了"
+
+[node name="Magnet" type="Panel" parent="."]
+offset_left = 24.0
+offset_top = 150.0
+offset_right = 250.0
+offset_bottom = 182.0
+theme_override_styles/panel = SubResource("SB_panel")
+
+[node name="Fill" type="ColorRect" parent="Magnet"]
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = 4.0
+offset_top = 4.0
+offset_right = -4.0
+offset_bottom = -4.0
+color = Color(0.87, 0.22, 0.22, 0.75)
+mouse_filter = 2
+
+[node name="Caption" type="Label" parent="Magnet"]
+offset_left = 12.0
+offset_top = 3.0
+offset_right = 214.0
+offset_bottom = 29.0
+theme_override_colors/font_color = Color(1, 0.95, 0.95, 1)
+theme_override_font_sizes/font_size = 17
+text = "吸铁石"
+
+[node name="HealLabel" type="Label" parent="."]
+anchor_left = 0.5
+anchor_right = 0.5
+offset_left = -180.0
+offset_top = 196.0
+offset_right = 180.0
+offset_bottom = 244.0
+theme_override_colors/font_color = Color(0.62, 1, 0.68, 1)
+theme_override_colors/font_outline_color = Color(0.03, 0.24, 0.09, 1)
+theme_override_constants/outline_size = 10
+theme_override_fonts/font = ExtResource("2_display")
+theme_override_font_sizes/font_size = 32
+horizontal_alignment = 1
+text = "+1 生命"
+
+[node name="GameOver" type="Panel" parent="."]
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -220.0
+offset_top = -173.0
+offset_right = 220.0
+offset_bottom = 173.0
+theme_override_styles/panel = SubResource("SB_gameover")
+
+[node name="Officer" type="SubViewportContainer" parent="GameOver"]
+anchor_left = 0.5
+anchor_right = 0.5
+offset_left = -110.0
+offset_top = -196.0
+offset_right = 110.0
+offset_bottom = -6.0
+mouse_filter = 2
+stretch = true
+
+[node name="Viewport" type="SubViewport" parent="GameOver/Officer"]
+own_world_3d = true
+transparent_bg = true
+handle_input_locally = false
+size = Vector2i(220, 190)
+render_target_update_mode = 3
+
+[node name="PoliceArrest" parent="GameOver/Officer/Viewport" instance=ExtResource("4_police")]
+
+[node name="Title" type="Label" parent="GameOver"]
+anchor_right = 1.0
+offset_top = 52.0
+offset_bottom = 116.0
+theme_override_fonts/font = ExtResource("2_display")
+theme_override_font_sizes/font_size = 48
+horizontal_alignment = 1
+text = "你被逮捕了"
+
+; The line breaks itself with \n from hud.gd. autowrap is only a backstop for
+; four-digit counts on a long run — a 26-wide inset leaves ~388px, and the
+; longer of the two lines is ~370px at this size.
+[node name="Charge" type="Label" parent="GameOver"]
+anchor_right = 1.0
+offset_left = 26.0
+offset_top = 122.0
+offset_right = -26.0
+offset_bottom = 198.0
+theme_override_colors/font_color = Color(1, 0.62, 0.58, 1)
+theme_override_fonts/font = ExtResource("2_display")
+theme_override_font_sizes/font_size = 24
+horizontal_alignment = 1
+autowrap_mode = 3
+text = "虽然你拯救了 0 个人
+但仍然有 0 个人死于你的选择。"
+
+[node name="Stats" type="Label" parent="GameOver"]
+anchor_right = 1.0
+offset_top = 210.0
+offset_bottom = 250.0
+theme_override_colors/font_color = Color(0.82, 0.85, 0.9, 1)
+theme_override_font_sizes/font_size = 25
+horizontal_alignment = 1
+text = "距离 0 米      金币 0"
+
+[node name="Hint" type="Label" parent="GameOver"]
+anchor_right = 1.0
+offset_top = 268.0
+offset_bottom = 304.0
+theme_override_colors/font_color = Color(0.6, 0.65, 0.72, 1)
+theme_override_font_sizes/font_size = 19
+horizontal_alignment = 1
+text = "轻点屏幕 重新开始"
+
+[node name="ExitPrompt" type="Panel" parent="."]
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -220.0
+offset_top = -110.0
+offset_right = 220.0
+offset_bottom = 110.0
+theme_override_styles/panel = SubResource("SB_gameover")
+
+[node name="Title" type="Label" parent="ExitPrompt"]
+anchor_right = 1.0
+offset_top = 44.0
+offset_bottom = 100.0
+theme_override_fonts/font = ExtResource("2_display")
+theme_override_font_sizes/font_size = 38
+horizontal_alignment = 1
+text = "已暂停"
+
+[node name="Hint" type="Label" parent="ExitPrompt"]
+anchor_right = 1.0
+offset_top = 108.0
+offset_bottom = 148.0
+theme_override_colors/font_color = Color(0.86, 0.88, 0.92, 1)
+theme_override_font_sizes/font_size = 23
+horizontal_alignment = 1
+text = "再次返回退出游戏"
+
+[node name="Resume" type="Label" parent="ExitPrompt"]
+anchor_right = 1.0
+offset_top = 156.0
+offset_bottom = 192.0
+theme_override_colors/font_color = Color(0.6, 0.65, 0.72, 1)
+theme_override_font_sizes/font_size = 19
+horizontal_alignment = 1
+text = "轻点屏幕继续"

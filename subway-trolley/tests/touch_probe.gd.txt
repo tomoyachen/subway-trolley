@@ -1,0 +1,173 @@
+extends Node
+
+## Touch-gesture regression suite. MCP cannot inject touch events, so gestures
+## are synthesised with Input.parse_input_event() and asserted headlessly.
+##
+##   cp tests/touch_probe.gd.txt _touch.gd
+##   cp tests/touch_probe.tscn.txt _touch.tscn
+##   godot --headless res://_touch.tscn --quit-after 400000
+##   rm -f _touch.gd _touch.gd.uid _touch.tscn
+##
+## Two traps this harness exists to avoid:
+##  * Assert the DELTA, never the absolute lane. "expect lane 1" is green when
+##    the gesture does nothing and the lane already was 1.
+##  * Injected events are queued and flushed in BATCHES, with long delays under
+##    --headless. Firing the next gesture on a fixed frame schedule interleaves
+##    it with the previous one still being processed, and the resulting state
+##    bleed looks exactly like a recogniser bug. So this waits for the
+##    recogniser to go idle between cases instead of counting frames.
+
+var _main: Node3D
+var _train: Node3D
+var _touch: Node
+var _fails := 0
+
+var _case := 0
+var _phase := 0
+var _idle_wait := 0
+var _before_lane := 0
+var _plan: Array = []
+## Injected touch positions are transformed from window space into viewport
+## space by the stretch mode. Headless has no real window (window_get_size()
+## reports 0x0 and cannot be set), so that factor is not 1 and is not knowable
+## up front — under --headless it comes out at 20x, which silently pushed an
+## 11px drag past a 57px threshold. So calibrate it: inject a known position,
+## read back what the recogniser actually received, and scale everything after.
+var _input_scale: float = 1.0
+
+func _ready() -> void:
+	await _init_async()
+
+func _init_async() -> void:
+	_main = load("res://scenes/main.tscn").instantiate()
+	_main.rng_seed = 999
+	add_child(_main)
+	_train = _main.get_node("Train")
+	_touch = _main.get_node("TouchInput")
+	# Freeze the world so a collision can never move the train mid-gesture.
+	_main.set_physics_process(false)
+	for o in _main.get_node("Obstacles").get_children():
+		o.free()
+
+	_calibrate()
+	var t: float = _touch._swipe_threshold()
+	var d := t * 1.4          # comfortably over the threshold
+	var tiny := t * 0.2       # comfortably under it
+	print("[touch] swipe threshold = %.1f px" % t)
+	_plan = [
+		{"name": "swipe right moves one lane right", "drag": Vector2(d, 0), "lane": 1},
+		{"name": "swipe right at right edge is clamped", "drag": Vector2(d, 0), "lane": 0},
+		{"name": "swipe left moves one lane left", "drag": Vector2(-d, 0), "lane": -1},
+		{"name": "swipe left again moves one more", "drag": Vector2(-d, 0), "lane": -1},
+		{"name": "swipe left at left edge is clamped", "drag": Vector2(-d, 0), "lane": 0},
+		{"name": "swipe up jumps", "drag": Vector2(0, -d), "lane": 0, "air": true},
+		{"name": "swipe down does not jump", "drag": Vector2(0, d), "lane": 0, "air": false},
+		{"name": "tap jumps", "drag": Vector2.ZERO, "lane": 0, "air": true},
+		{"name": "ambiguous diagonal does nothing", "drag": Vector2(d, -d), "lane": 0, "air": false},
+		# A finger that barely moves and lifts quickly IS a tap, so this must NOT
+		# change lane but MUST jump. An earlier version asserted air=false here,
+		# which encoded a wrong assumption rather than the intended design.
+		{"name": "sub-threshold drag counts as a tap, not a swipe", "drag": Vector2(tiny, 0), "lane": 0, "air": true},
+	]
+
+## Blocking calibration: parse_input_event() is flushed on a later frame, so
+## this spins the SceneTree until the press is visible.
+func _calibrate() -> void:
+	var probe := Vector2(100.0, 200.0)
+	_touch_event(probe, false)  # clear any stale state
+	_touch_event(probe, true)
+	for _i in 240:
+		if _touch._active_index != -1:
+			break
+		await get_tree().physics_frame
+	if _touch._active_index == -1:
+		print("[touch] FAIL calibration press never arrived")
+		_fails += 1
+		return
+	_input_scale = _touch._start_position.x / probe.x
+	_touch_event(probe, false)
+	for _i in 240:
+		if _touch._active_index == -1:
+			break
+		await get_tree().physics_frame
+	print("[touch] input scale = %.3f (injected %s -> received %s)" % [
+		_input_scale, probe, _touch._start_position])
+
+func _check(cond: bool, label: String) -> void:
+	if not cond:
+		_fails += 1
+	print(("  ok   " if cond else "  FAIL ") + label)
+
+## Idle means the gesture has drained AND the train is back on a lane centre.
+## Lateral input is refused mid-switch (see Train.is_switching), so a probe that
+## only waits for the recogniser fires its next swipe into a closed gate.
+func _idle() -> bool:
+	return _touch._active_index == -1 and _touch._pending.is_empty() \
+		and not _train.is_switching()
+
+func _touch_event(pos: Vector2, pressed: bool) -> void:
+	var e := InputEventScreenTouch.new()
+	e.index = 0
+	e.position = pos / _input_scale
+	e.pressed = pressed
+	Input.parse_input_event(e)
+
+func _drag_event(from: Vector2, to: Vector2) -> void:
+	var e := InputEventScreenDrag.new()
+	e.index = 0
+	e.position = to / _input_scale
+	e.relative = (to - from) / _input_scale
+	Input.parse_input_event(e)
+
+func _physics_process(_dt: float) -> void:
+	# Main's physics is off so the world stays still for measurement, but the
+	# lane switch is advanced BY Main — so it has to be driven here or it never
+	# completes and every later swipe is rejected.
+	if _train.is_switching():
+		_train.advance(_train.LANE_SWITCH_DISTANCE * 0.25)
+	if _plan.is_empty():
+		return  # still calibrating
+	if _case >= _plan.size():
+		print("RESULT " + ("PASS" if _fails == 0 else "FAIL x%d" % _fails))
+		get_tree().quit()
+		return
+
+	var case: Dictionary = _plan[_case]
+	var origin := Vector2(360, 900)
+	var drag: Vector2 = case["drag"]
+
+	match _phase:
+		0:
+			# Never start a case until the previous gesture has fully drained.
+			if not _idle():
+				return
+			_train.is_airborne = false
+			_train.vertical_velocity = 0.0
+			_train.position.y = 0.0
+			_before_lane = _train.lane
+			_touch_event(origin, true)
+			_phase = 1
+		1:
+			# Wait for the press to actually land before dragging.
+			if _touch._active_index == -1:
+				return
+			if drag != Vector2.ZERO:
+				_drag_event(origin, origin + drag)
+			_phase = 2
+		2:
+			_touch_event(origin + drag, false)
+			_phase = 3
+			_idle_wait = 0
+		3:
+			_idle_wait += 1
+			# Let the release drain and any fired action be consumed by the train.
+			if not _idle() or _idle_wait < 6:
+				return
+			var delta: int = _train.lane - _before_lane
+			_check(delta == int(case["lane"]),
+				"%s (lane %d -> %d, delta %+d)" % [case["name"], _before_lane, _train.lane, delta])
+			if case.has("air"):
+				_check(_train.is_airborne == bool(case["air"]),
+					"   ^ airborne=%s (expected %s)" % [_train.is_airborne, case["air"]])
+			_case += 1
+			_phase = 0

@@ -1,0 +1,44 @@
+[gd_scene load_steps=5 format=3]
+
+; The officer shown above the game-over panel. Facing the camera, unlike the
+; switch operator who has his back to us — this one is looking at YOU.
+;
+; Kept in its own World3D by the SubViewport, so the game's fog and lighting
+; cannot reach it and none of this leaks into the game.
+[ext_resource type="PackedScene" path="res://assets/kenney/characters/character-male-c.glb" id="1_police"]
+[ext_resource type="Script" path="res://scripts/police_arrest.gd" id="2_script"]
+
+[sub_resource type="Environment" id="Env_none"]
+background_mode = 0
+ambient_light_source = 2
+ambient_light_color = Color(0.66, 0.69, 0.76, 1)
+ambient_light_energy = 0.5
+
+[sub_resource type="CameraAttributesPractical" id="CamAttr_1"]
+
+[node name="PoliceArrest" type="Node3D"]
+script = ExtResource("2_script")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Env_none")
+
+; ROW vectors — Godot's Transform3D constructor takes rows, not columns.
+[node name="Camera3D" type="Camera3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 0.9945, 0.1045, 0, -0.1045, 0.9945, 0, 0.46, 1.05)
+attributes = SubResource("CamAttr_1")
+fov = 42.0
+current = true
+
+[node name="Key" type="DirectionalLight3D" parent="."]
+transform = Transform3D(0.9063, 0.1632, -0.39, 0, 0.9226, 0.3859, 0.4226, -0.3497, 0.8362, 0, 2, 0)
+light_energy = 1.5
+
+; Dim opposing light rather than more ambient: with no sky in this world the
+; shadow side otherwise reads as flat black.
+[node name="Fill" type="DirectionalLight3D" parent="."]
+transform = Transform3D(-0.9063, -0.1632, 0.39, 0, 0.9226, 0.3859, -0.4226, 0.3497, -0.8362, 0, 2, 0)
+light_energy = 0.5
+light_specular = 0.0
+
+[node name="Officer" parent="." instance=ExtResource("1_police")]
+transform = Transform3D(0.9848, 0, 0.1736, 0, 1, 0, -0.1736, 0, 0.9848, 0, 0, 0)

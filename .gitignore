@@ -1,0 +1,16 @@
+# Godot 4+ — official .gitignore (godotengine/godot recommended)
+*/.godot/
+*/android/
+*/export.cfg
+*/export_presets.cfg
+*/*.translation
+
+# Build artifacts
+build/
+dist/
+
+# macOS
+.DS_Store
+
+# Node (MCP server is run via npx, nothing should be vendored)
+node_modules/

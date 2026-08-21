@@ -1,0 +1,308 @@
+extends Node
+
+## Coin placement and the clean-run multiplier.
+##
+##   cp tests/coins_probe.gd.txt _coins.gd
+##   cp tests/coins_probe.tscn.txt _coins.tscn
+##   godot --headless res://_coins.tscn --quit-after 400000
+##   rm -f _coins.gd _coins.gd.uid _coins.tscn
+##
+## What matters here is not "coins exist" but that the RISK is fair:
+##  * a bait run must leave enough track to change lanes before its obstacle
+##  * a leap coin must be out of reach of a grounded train, or it is not a leap
+##  * the multiplier must reset on damage, or grabbing every bait run is
+##    strictly correct and the risk is fake
+
+var _main: Node3D
+var _train: Node3D
+var _fails := 0
+const COIN_ARCH_LEN := 7
+var _phase := 0
+var _frames := 0
+
+func _ready() -> void:
+	_main = load("res://scenes/main.tscn").instantiate()
+	_main.rng_seed = 20260821
+	add_child(_main)
+	_train = _main.get_node("Train")
+	_train.controls_enabled = false
+	_audit_placement()
+
+func _check(cond: bool, label: String) -> void:
+	if not cond:
+		_fails += 1
+	print(("  ok   " if cond else "  FAIL ") + label)
+
+## Generates a long stretch of track and inspects every coin against the
+## obstacles sharing its lane.
+func _audit_placement() -> void:
+	var obstacles: Node3D = _main.get_node("Obstacles")
+	for c in obstacles.get_children():
+		c.free()
+	# Lay out many rows at known positions so plans can be counted.
+	for i in 60:
+		_main._spawn_row(-40.0 - float(i) * 20.0)
+
+	var coins: Array = []
+	var blockers: Array = []
+	for child in obstacles.get_children():
+		var node := child as Node3D
+		var entry := {"lane": Track.LANE_X.find(snappedf(node.position.x, 0.01)),
+			"z": node.position.z, "y": node.position.y,
+			"arch": node.is_in_group("coin_arch"),
+			"gantry": node.is_in_group("gantry")}
+		if node.is_in_group("coin"):
+			coins.append(entry)
+		elif node.is_in_group("obstacle"):
+			blockers.append(entry)
+		# Anything else in this node is scenery or a pickup, and neither is
+		# something the player has to escape. Classifying by "not a coin" put the
+		# magnet in the blocker list and reported a coin 1m ahead of a POWER-UP as
+		# an unescapable trap.
+	print("[layout] %d coins, %d obstacles over 120 rows" % [coins.size(), blockers.size()])
+	_check(coins.size() > 50, "coins are actually being placed")
+
+	# A lane change costs this much track at top speed; a bait run has to leave
+	# at least that much between itself and the obstacle it is baiting.
+	# A lane change costs a fixed LENGTH OF TRACK now, so the escape requirement
+	# is a constant and does not have to be computed against MAX_SPEED at all.
+	var switch_distance: float = _train.LANE_SWITCH_DISTANCE
+	print("[margin] lane change costs %.2fm of track; bait gap is %.2fm" % [
+		switch_distance, _main.BAIT_ESCAPE_GAP])
+	_check(_main.BAIT_ESCAPE_GAP > switch_distance * 2.0,
+		"bait gap leaves at least double the lane-change distance")
+
+	# Plans are read from the groups the spawner tags, not inferred from nearby
+	# obstacles: rows are only 15-26m apart, so obstacles from OTHER rows share
+	# the lane and an inferred classification puts safe runs in the bait bucket
+	# (and reported zero safe runs and 27 false "trapped" coins).
+	var safe: int = _count_group(obstacles, "coin_safe")
+	var bait: int = _count_group(obstacles, "coin_bait")
+	var arch: int = _count_group(obstacles, "coin_arch")
+	print("[plans] safe=%d bait=%d arch=%d" % [safe, bait, arch])
+	_check(safe > 0, "SAFE runs occur")
+	_check(bait > 0, "BAIT runs occur")
+	_check(arch > 0, "ARCH coins occur")
+	_check(arch % COIN_ARCH_LEN == 0, "arches are always complete (%d coins)" % arch)
+
+	# An arch invites a JUMP. A gantry is the one obstacle that ONLY hits an
+	# airborne train. An arch over a gantry lane therefore lures the player into
+	# the single action that cannot work there — so it must never happen.
+	var gantry_cells := {}
+	for b in blockers:
+		if b["gantry"]:
+			gantry_cells[Vector2i(int(b["lane"]), int(round(b["z"] / 4.0)))] = true
+	var over_gantry := 0
+	for coin in coins:
+		if not coin["arch"]:
+			continue
+		if gantry_cells.has(Vector2i(int(coin["lane"]), int(round(coin["z"] / 4.0)))):
+			over_gantry += 1
+	print("[arch] %d arch coins, %d sharing a cell with a gantry" % [arch, over_gantry])
+	_check(over_gantry == 0, "no arch coin sits over a gantry")
+
+	# The fairness bar is the real one: EVERY ground coin must leave more track
+	# than a lane change costs, with margin — whichever row the next obstacle in
+	# that lane belongs to.
+	var required: float = switch_distance * 1.4
+	var worst := INF
+	var tight := 0
+	for coin in coins:
+		if coin["arch"]:
+			# Arch coins invite a JUMP, not a lane change — the escape rule
+			# below is about lane changes and does not apply. Their own
+			# reachability is asserted in _check_arch().
+			continue
+		var gap := INF
+		for b in blockers:
+			if b["lane"] != coin["lane"] or b["z"] >= coin["z"]:
+				continue
+			gap = minf(gap, coin["z"] - b["z"])
+		if gap == INF:
+			continue
+		worst = minf(worst, gap)
+		if gap < required:
+			tight += 1
+			if tight <= 3:
+				print("     tight coin: lane %d z=%.1f gap=%.2f (need %.2f)" % [
+					coin["lane"], coin["z"], gap, required])
+	print("[escape] worst gap over the whole stretch = %.2fm (need %.2fm)" % [worst, required])
+	_check(tight == 0, "every coin leaves room to change lanes before the next obstacle")
+
+	_check_arch()
+	_check_single_claim()
+	_check_heal_threshold()
+	_check_magnet()
+	_start_multiplier_test()
+
+## The arch has to be flyable: its peak reachable at the top of a jump, its ends
+## reachable from the ground, and its span wide enough that a train at MAX_SPEED
+## has not overshot the descending side before it lands.
+func _count_group(root: Node, group: String) -> int:
+	var n := 0
+	for c in root.get_children():
+		if c.is_in_group(group):
+			n += 1
+	return n
+
+func _check_arch() -> void:
+	var coin: Node3D = load("res://scenes/coin.tscn").instantiate()
+	add_child(coin)
+	var shape := coin.get_node("Shape") as CollisionShape3D
+	var radius: float = (shape.shape as SphereShape3D).radius
+	var base: float = shape.position.y
+	coin.free()
+
+	var hull: Vector3 = ((_train.get_node("Area/Shape") as CollisionShape3D).shape as BoxShape3D).size
+
+	# Real apex, flown with the actual integrator rather than v^2/2g.
+	var p: Node3D = load("res://scenes/train.tscn").instantiate()
+	add_child(p)
+	p.vertical_velocity = p.JUMP_VELOCITY
+	p.is_airborne = true
+	var apex := 0.0
+	var frames := 0
+	while p.is_airborne and frames < 400:
+		p._physics_process(1.0 / 60.0)
+		apex = maxf(apex, p.position.y)
+		frames += 1
+	var airtime: float = frames / 60.0
+	p.free()
+
+	var offsets: Array = _main.COIN_ARCH_OFFSETS
+	var peak_height: float = base + float(offsets.max())
+	var end_height: float = base + float(offsets.min())
+	# A coin centre is caught while the train's floor is within this band of it.
+	var reach_below: float = hull.y + radius
+	print("[arch] apex=%.2f airtime=%.2fs  peak coin=%.2f  end coin=%.2f" % [
+		apex, airtime, peak_height, end_height])
+	_check(peak_height <= apex + radius and peak_height >= apex - reach_below,
+		"the arch peak is reachable at the top of the jump")
+	_check(end_height <= radius + 0.001 + reach_below,
+		"the arch ends are reachable from the ground")
+
+	var span: float = float(offsets.size() - 1) * _main.COIN_ARCH_Z_STEP
+	var fast_jump: float = airtime * _main.MAX_SPEED
+	print("[arch] span=%.1fm   jump covers %.1fm at BASE and %.1fm at MAX speed" % [
+		span, airtime * _main.BASE_SPEED, fast_jump])
+	# Too narrow and a fast train is still high when the far end passes under it.
+	_check(span > airtime * _main.BASE_SPEED,
+		"the arch is at least as wide as the slowest jump")
+	_check(span < fast_jump,
+		"the arch still fits inside the fastest jump")
+
+func _check_single_claim() -> void:
+	var coin: Node3D = load("res://scenes/coin.tscn").instantiate()
+	coin.position = Vector3(Track.LANE_X[1], 0.0, -80.0)
+	_main.get_node("Obstacles").add_child(coin)
+	var before: int = _main.coins
+	_train.coin_collected.emit(coin)
+	var after_first: int = _main.coins
+	_train.coin_collected.emit(coin)
+	var after_second: int = _main.coins
+	print("[claim] coins %d -> %d -> %d over two emissions for one coin" % [
+		before, after_first, after_second])
+	_check(after_first > before, "the first claim pays")
+	_check(after_second == after_first, "a second claim on the same coin pays nothing")
+	_main.coins = before
+	_main._clean_coins = 0
+	_main.coin_multiplier = 1
+
+## Coins buy lives back, and an UNCLAIMED threshold must survive being reached at
+## full health — otherwise a run that reaches 100 coins unhurt silently burns the
+## reward, which is most early runs.
+func _check_heal_threshold() -> void:
+	_main.lives = _main.START_LIVES
+	_main.coins = _main.COINS_PER_LIFE
+	_main._next_heal_at = _main.COINS_PER_LIFE
+	_main._grant_owed_lives()
+	_check(_main._next_heal_at == _main.COINS_PER_LIFE,
+		"a threshold reached at full health is banked, not spent")
+	_check(_main.lives == _main.START_LIVES, "no overheal past the maximum")
+
+	_main.lives = _main.START_LIVES - 1
+	_main._grant_owed_lives()
+	_check(_main.lives == _main.START_LIVES, "the banked life pays out once there is room")
+	_check(_main._next_heal_at == _main.COINS_PER_LIFE * 2,
+		"the threshold advances only when a life was actually restored")
+
+	# Several thresholds owed at once must all pay.
+	_main.lives = _main.START_LIVES - 3
+	_main.coins = _main.COINS_PER_LIFE * 4
+	_main._grant_owed_lives()
+	_check(_main.lives == _main.START_LIVES, "multiple owed lives pay out together")
+	_main.coins = 0
+	_main._next_heal_at = _main.COINS_PER_LIFE
+	_main.lives = _main.START_LIVES
+
+## The magnet must reach ACROSS lanes — pulling only from the lane you are
+## already in would make it worthless — and must bank what it pulls through the
+## normal path so the multiplier and the heal threshold still apply.
+func _check_magnet() -> void:
+	for c in _main.get_node("Obstacles").get_children():
+		c.free()
+	print("[magnet] radius=%.1f  lane spacing=%.1f  duration=%.1fs" % [
+		_main.MAGNET_RADIUS, Track.LANE_X[1] - Track.LANE_X[0], _main.MAGNET_DURATION])
+	_check(_main.MAGNET_RADIUS > (Track.LANE_X[1] - Track.LANE_X[0]) * 1.5,
+		"magnet reaches beyond the neighbouring lane")
+
+	# One coin two lanes over, well inside the radius but nowhere near the train.
+	var coin: Node3D = load("res://scenes/coin.tscn").instantiate()
+	coin.position = Vector3(Track.LANE_X[2], 0.0, -6.0)
+	_main.get_node("Obstacles").add_child(coin)
+	_train.position.x = Track.LANE_X[0]
+	var before_distance: float = (_train.position - coin.position).length()
+	_main.magnet_left = _main.MAGNET_DURATION
+	_main._pull_coins(0.05)
+	var after_distance: float = (_train.position - coin.position).length()
+	print("[magnet] coin distance %.2f -> %.2f after one 0.05s pull" % [
+		before_distance, after_distance])
+	_check(after_distance < before_distance, "the magnet pulls a coin from two lanes over")
+
+	var banked: int = _main.coins
+	for _i in 200:
+		if not is_instance_valid(coin):
+			break
+		_main._pull_coins(0.05)
+	_check(_main.coins > banked, "a pulled coin is banked like any other")
+	_main.coins = 0
+	_main._clean_coins = 0
+	_main.coin_multiplier = 1
+	_main.magnet_left = 0.0
+	_main.lives = _main.START_LIVES
+	_main._next_heal_at = _main.COINS_PER_LIFE
+
+func _start_multiplier_test() -> void:
+	for c in _main.get_node("Obstacles").get_children():
+		c.free()
+	# A line of coins in the train's own lane, then a body to break the streak.
+	for k in 14:
+		var coin: Node3D = load("res://scenes/coin.tscn").instantiate()
+		coin.position = Vector3(Track.LANE_X[1], 0.0, -20.0 - float(k) * 3.0)
+		_main.get_node("Obstacles").add_child(coin)
+	_phase = 1
+
+func _physics_process(_d: float) -> void:
+	if _phase == 0:
+		return
+	_frames += 1
+	if _phase == 1 and _main.coin_multiplier >= 3:
+		print("[multiplier] reached x%d after %d coins" % [
+			_main.coin_multiplier, _main.coins])
+		_check(_main.coins > 14, "coins bank MORE than one each once the multiplier climbs")
+		# Now take a hit and confirm the streak is wiped.
+		var v: Node3D = load("res://scenes/victim.tscn").instantiate()
+		v.position = Vector3(Track.LANE_X[1], 0.0, -8.0)
+		_main.get_node("Obstacles").add_child(v)
+		_phase = 2
+		_frames = 0
+		return
+	if _phase == 2 and _main.lives < _main.START_LIVES:
+		_check(_main.coin_multiplier == 1, "a hit resets the multiplier (x%d)" % _main.coin_multiplier)
+		print("RESULT " + ("PASS" if _fails == 0 else "FAIL x%d" % _fails))
+		get_tree().quit()
+		return
+	if _frames > 1800:
+		_check(false, "phase %d timed out" % _phase)
+		print("RESULT FAIL x%d" % _fails)
+		get_tree().quit()

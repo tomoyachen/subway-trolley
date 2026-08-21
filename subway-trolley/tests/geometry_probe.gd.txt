@@ -1,0 +1,377 @@
+extends Node
+
+## Headless geometry + behaviour regression suite.
+##   cp tests/geometry_probe.gd.txt _probe.gd
+##   cp tests/geometry_probe.tscn.txt _probe.tscn
+##   godot --headless res://_probe.tscn --quit-after 400000
+##   rm -f _probe.gd _probe.gd.uid _probe.tscn
+##
+## Two traps this suite exists to avoid:
+##  * Never advance time by calling _physics_process() in a loop. Without real
+##    frames queue_free() never runs and Area3D never reports overlaps, so the
+##    assertions pass or fail for the wrong reasons.
+##  * --quit-after counts main-loop iterations, not physics ticks. Headless
+##    process frames are uncapped, so this needs a very large value.
+
+var _main: Node3D
+var _train: Node3D
+var _area: Area3D
+var _step := 0
+var _fails := 0
+var _surviving := false
+var _survive_frames := 0
+var _hits := 0
+var _peak := 0
+var _measured: Array[Node3D] = []
+
+const SURVIVE_FRAMES := 1500
+## Victim hitbox top. Must match victim.tscn's BoxShape3D.
+const VICTIM_TOP := 0.72
+## Travel time during which train and victim hitboxes can overlap, at
+## BASE_SPEED: (train_z 3.14 + victim_z 1.31) / 14.0
+## (train_z 5.6 + victim_z 1.11) / 14.0
+const OVERLAP_S := 0.479
+
+func _ready() -> void:
+	for a in ["move_left", "move_right", "jump", "dive"]:
+		_check(InputMap.has_action(a), "input action: " + a)
+	_main = load("res://scenes/main.tscn").instantiate()
+	_main.rng_seed = 12345
+	add_child(_main)
+	_train = _main.get_node("Train")
+	_area = _train.get_node("Area")
+
+func _check(cond: bool, label: String) -> void:
+	if not cond:
+		_fails += 1
+	print(("  ok   " if cond else "  FAIL ") + label)
+
+func _bounds(node: Node) -> AABB:
+	var stack: Array = [node]
+	var acc := AABB()
+	var n := 0
+	while stack.size() > 0:
+		var cur: Node = stack.pop_back()
+		if cur is MeshInstance3D and cur.is_visible_in_tree():
+			var w: AABB = cur.global_transform * cur.get_aabb()
+			acc = w if n == 0 else acc.merge(w)
+			n += 1
+		for c in cur.get_children():
+			stack.append(c)
+	return acc
+
+func _find_meshes(node: Node, needle: String) -> Array[MeshInstance3D]:
+	var out: Array[MeshInstance3D] = []
+	var stack: Array = [node]
+	while stack.size() > 0:
+		var cur: Node = stack.pop_back()
+		if cur is MeshInstance3D and needle in String(cur.name):
+			out.append(cur)
+		for c in cur.get_children():
+			stack.append(c)
+	return out
+
+func _find_mesh(node: Node, needle: String) -> MeshInstance3D:
+	var stack: Array = [node]
+	while stack.size() > 0:
+		var cur: Node = stack.pop_back()
+		if cur is MeshInstance3D and needle in String(cur.name):
+			return cur
+		for c in cur.get_children():
+			stack.append(c)
+	return null
+
+func _overlaps(g: String) -> bool:
+	for a in _area.get_overlapping_areas():
+		if a.is_in_group(g):
+			return true
+	return false
+
+func _place(p: String, x: float) -> Node3D:
+	var n := load(p).instantiate() as Node3D
+	n.position = Vector3(x, 0.0, 0.0)
+	_main.get_node("Obstacles").add_child(n)
+	return n
+
+func _clear() -> void:
+	for c in _main.get_node("Obstacles").get_children():
+		c.free()
+
+func _physics_process(_d: float) -> void:
+	if _surviving:
+		_tick()
+		return
+	_step += 1
+	match _step:
+		2:
+			# Main prefills the visible track in _ready. Clear it, or the
+			# measurement steps below pick up spawned coins and gantries.
+			_clear()
+		4:
+			var tb := _bounds(_train.get_node("Body"))
+			print("[train]  y=%.2f..%.2f  x=%.2f..%.2f  z-len=%.2f" % [
+				tb.position.y, tb.end.y, tb.position.x, tb.end.x, tb.size.z])
+			_check(absf(tb.end.y - 1.90) < 0.06, "train visual top matches collision top (1.90)")
+			_check(tb.size.z > 6.0, "train is two cars long (%.2f)" % tb.size.z)
+			_check(absf(tb.position.x + tb.end.x) < 0.12, "train centred on lane X")
+		6:
+			_check_wheels_on_rails()
+			_check_facing()
+		8:
+			# Parked far off-lane on purpose: a victim sitting on the train gets
+			# struck, and the launch animation would be measured instead of the
+			# resting pose.
+			_measured.clear()
+			for i in 3:
+				_measured.append(_place("res://scenes/victim.tscn", -20.0 + float(i) * 13.0))
+		10:
+			for v in _measured:
+				var b := _bounds(v.get_node("Body"))
+				# Bodies are aligned by CENTRE, not by lowest point, so "sits on
+				# the railhead" is no longer the invariant — heads may clip a
+				# little. What must hold is that the body lands inside its own
+				# hitbox band. The exact centre height and the rope fit are
+				# asserted per model in tests/rope_probe, which can exclude the
+				# head because it walks vertices.
+				var cb := _bounds(v.get_node("Body/Character"))
+				var centre_y: float = cb.position.y + cb.size.y * 0.5
+				_check(absf(centre_y - PersonBody.BODY_CENTRE_HEIGHT) < 0.22,
+					"body sits near the shared centre height (%.2f)" % centre_y)
+				_check(v.get_node_or_null("Body/Character/Rope") != null,
+					"rope is parented to the body, not the world")
+				var box := (v.get_node("Shape").shape as BoxShape3D).size
+				# Posed bounds, not _bounds(): get_aabb() returns the imported
+				# BIND POSE, so it reported the T-pose arm span (0.766 * scale =
+				# 1.11) as the along-track extent while the body on screen is
+				# 0.664 * scale = 0.96. The "body is at least as long as its
+				# hitbox" check below is what stops the player being hit by air,
+				# and against a bind-pose number it was not measuring that at all.
+				var posed := AABB()
+				var first_point := true
+				# include_head: this checks how the WHOLE body sits in the lane.
+				for wp in PersonBody.skinned_world_points(v.get_node("Body/Character"), true):
+					if first_point:
+						posed = AABB(wp, Vector3.ZERO)
+						first_point = false
+					else:
+						posed = posed.expand(wp)
+				var cx: float = posed.position.x + posed.size.x * 0.5 - v.position.x
+				print("[victim] posed y=%.3f..%.3f across=%.2f along=%.2f hitbox=%s centre-err=%+.3f" % [
+					posed.position.y, posed.end.y, posed.size.x, posed.size.z, box, cx])
+				_check(absf(cx) < 0.10, "victim centred across the lane")
+				# The hitbox is UNIFORM, sized to the widest/thickest model in
+				# PersonBody.MODELS, so difficulty never depends on which
+				# cosmetic model was randomly picked. The trade-off is that a
+				# narrow model (male-a is 0.97 across vs the 1.15 box) has a
+				# hitbox slightly larger than its body. That is harmless here
+				# because the box is less than half the 3.0 lane spacing, so it
+				# can never reach into a neighbouring lane — which is the
+				# property that actually protects the player.
+				var s3: float = PersonBody.BODY_SCALE_REFERENCE
+				_check(absf(box.x - PersonBody.WIDEST_ACROSS * s3) < 0.03, "hitbox width matches widest model")
+				_check(absf(box.y - PersonBody.THICKEST * s3) < 0.03, "hitbox height matches thickest model")
+				_check(absf(box.z - PersonBody.LONGEST_ALONG * s3) < 0.03, "hitbox length matches model width")
+				_check(box.x < Track.LANE_X[1] - Track.LANE_X[0], "hitbox cannot reach the next lane")
+				_check(posed.size.z >= box.z - 0.03,
+					"body is drawn at least as long as its hitbox (%.3f vs %.3f)" % [
+						posed.size.z, box.z])
+			_measured.clear()
+			_clear()
+		12:
+			_clear()
+			_train.position = Vector3(0, 0, 0)
+			_place("res://scenes/victim.tscn", 0.0)
+		14:
+			_check(_overlaps("victim"), "grounded train HITS victim")
+			# That victim has now been struck and is tumbling upward, straight
+			# into wherever the train is next. Every later case therefore gets a
+			# FRESH obstacle, placed only after the train is already in position,
+			# so no impact animation can contaminate a static measurement.
+			_clear()
+			_train.position = Vector3(0, 0.95, 0)
+		16:
+			_place("res://scenes/victim.tscn", 0.0)
+		18:
+			_check(not _overlaps("victim"), "train at y=0.8 CLEARS victim")
+			_clear()
+			# lane must change too, not just position: the train continuously
+			# move_toward()s Track.LANE_X[lane], so setting x alone lets it slide
+			# back into the obstacle a few frames later.
+			_train.lane = 2
+			_train.position = Vector3(3.0, 0, 0)
+		20:
+			_place("res://scenes/victim.tscn", 0.0)
+		22:
+			_check(not _overlaps("victim"), "adjacent lane CLEARS victim")
+			_clear()
+			_train.lane = 1
+			_train.position = Vector3(0, 0, 0)
+		24:
+			_place("res://scenes/gantry.tscn", 0.0)
+		26:
+			_check(not _overlaps("gantry"), "grounded train CLEARS gantry")
+			_clear()
+			_train.position = Vector3(0, 0.4, 0)
+		28:
+			_place("res://scenes/gantry.tscn", 0.0)
+		30:
+			_check(_overlaps("gantry"), "train at y=0.4 HITS gantry")
+			_clear()
+			_train.position = Vector3(0, 0, 0)
+			_arc()
+			_start()
+
+## The rails are decoration, but misaligned decoration reads as a bug: the
+## train visibly floats beside its own track.
+##
+## The wheel BOUNDING BOX is the wrong reference and produced a green test that
+## was measuring nothing: the hub cap sticks out past the tread and floats
+## ~0.1 above the rail, so aligning rails to the AABB edge puts them outside
+## the wheels entirely. The only honest reference is the band of wheel geometry
+## that actually reaches the mesh's lowest point — the rolling surface.
+func _check_wheels_on_rails() -> void:
+	var bogies := _find_meshes(_train, "wheels")
+	_check(bogies.size() >= 4, "both cars contribute wheel bogies (found %d)" % bogies.size())
+	if bogies.is_empty():
+		return
+	for w in bogies:
+		var wb := _tread_band(w)
+		var mid: float = (wb[0] + wb[1]) * 0.5
+		_check(absf(mid - 0.425) < 0.05,
+			"%s tread centred on the rail (mid %.3f)" % [w.get_parent().name, mid])
+		_check(absf(wb[2]) < 0.02, "%s bottoms out on the railhead" % w.get_parent().name)
+	var band := _tread_band(bogies[0])
+	var lo: float = band[0]
+	var hi: float = band[1]
+	var bottom: float = band[2]
+	var rail := _main.get_node("RailC1") as MeshInstance3D
+	var rail_x: float = absf(rail.position.x)
+	var rail_top: float = rail.position.y + 0.08
+	var rail_w: float = (rail.mesh as BoxMesh).size.x
+	print("[wheels] tread x=%.3f..%.3f (mid %.3f)  bottom=%.4f" % [lo, hi, (lo + hi) * 0.5, bottom])
+	print("         rail x=%.3f  width=%.2f  top=%.2f" % [rail_x, rail_w, rail_top])
+	_check(rail_x > lo and rail_x < hi, "rail centre falls inside the wheel tread band")
+	_check(rail_w <= hi - lo + 0.005, "rail is no wider than the tread")
+	_check(absf(bottom - rail_top) < 0.02, "tread bottoms out exactly on the railhead")
+
+## [x_lo, x_hi, y_min] of the wheel geometry touching the lowest point, taken
+## on the +X side only (the mesh is symmetric).
+func _tread_band(m: MeshInstance3D) -> Array:
+	var mesh: Mesh = m.mesh
+	var pts: Array[Vector3] = []
+	var y_min := INF
+	for si in mesh.get_surface_count():
+		var arr: Array = mesh.surface_get_arrays(si)
+		for v in arr[Mesh.ARRAY_VERTEX]:
+			var w: Vector3 = m.global_transform * v
+			pts.append(w)
+			y_min = minf(y_min, w.y)
+	var x_lo := INF
+	var x_hi := -INF
+	for w in pts:
+		if w.y < y_min + 0.001 and w.x > 0.0:
+			x_lo = minf(x_lo, w.x)
+			x_hi = maxf(x_hi, w.x)
+	return [x_lo, x_hi, y_min]
+
+## The playability check, and the one most likely to be broken by a scale or
+## spacing tweak. For each group size it compares two windows at BASE_SPEED
+## (slack is SMALLEST at low speed, so MAX_SPEED would flatter the numbers):
+##   clearance — how long the train stays above the group's hitbox mid-jump
+##   overlap   — how long the two hitboxes can overlap along Z
+## The difference is how far the jump input may be mistimed. The intended
+## design is a gradient: one person comfortable, two workable, three a bad bet
+## that should be answered with a lane change.
+## The playability check, and the one most likely to be broken by a length or
+## spacing tweak. Per-person damage means a mistimed jump over a long row now
+## costs one or two lives instead of the whole row, so the intended shape is a
+## RISK gradient: one person comfortable, two tight, three not worth attempting.
+## The train drove BACKWARDS for a long time without anything catching it: the
+## Kenney cab's nose points at +Z while travel is toward -Z. The model names its
+## own bogies, so that is the reference — the leading car's "wheels-front" must
+## end up AHEAD (more negative Z) of its "wheels-back".
+func _check_facing() -> void:
+	var leading: Node3D = _train.get_node("Body/Cab")
+	var front := _find_mesh(leading, "wheels-front")
+	var back := _find_mesh(leading, "wheels-back")
+	if front == null or back == null:
+		_check(false, "leading car exposes named bogies")
+		return
+	var fz: float = front.global_position.z
+	var bz: float = back.global_position.z
+	print("[facing] leading car: wheels-front z=%.2f  wheels-back z=%.2f" % [fz, bz])
+	_check(fz < bz, "leading car faces the direction of travel")
+
+	var trailing: Node3D = _train.get_node("Body/Car")
+	var tf := _find_mesh(trailing, "wheels-front")
+	var tb := _find_mesh(trailing, "wheels-back")
+	if tf != null and tb != null:
+		print("[facing] trailing car: wheels-front z=%.2f  wheels-back z=%.2f" % [
+			tf.global_position.z, tb.global_position.z])
+		_check(tf.global_position.z > tb.global_position.z,
+			"trailing car faces the opposite way (cab at each end)")
+
+func _arc() -> void:
+	var hull: Vector3 = ((_train.get_node("Area/Shape") as CollisionShape3D).shape as BoxShape3D).size
+	var victim: Node3D = load("res://scenes/victim.tscn").instantiate()
+	add_child(victim)
+	var vbox: Vector3 = ((victim.get_node("Shape") as CollisionShape3D).shape as BoxShape3D).size
+	var vtop: float = victim.get_node("Shape").position.y + vbox.y * 0.5
+
+	var p: Node3D = load("res://scenes/train.tscn").instantiate()
+	add_child(p)
+	p.vertical_velocity = p.JUMP_VELOCITY
+	p.is_airborne = true
+	var peak := 0.0
+	var above := 0
+	var frames := 0
+	while p.is_airborne and frames < 400:
+		p._physics_process(1.0 / 60.0)
+		peak = maxf(peak, p.position.y)
+		if p.position.y > vtop:
+			above += 1
+		frames += 1
+	var clearance: float = above / 60.0
+	print("[jump] peak=%.2f airtime=%.2fs clearance=%.3fs (hitbox top %.2f)" % [
+		peak, frames / 60.0, clearance, vtop])
+	_check(peak > vtop, "jump peak clears a body")
+
+	var slacks: Array[float] = []
+	for n in [1, 2, 3]:
+		var span: float = hull.z + vbox.z + float(n - 1) * _main.VICTIM_SPACING
+		var slack: float = clearance - span / _main.BASE_SPEED
+		slacks.append(slack)
+		print("   %d person: slack=%.3fs (%.1f frames)" % [n, slack, slack * 60.0])
+	_check(slacks[0] > 0.12, "1 person is jumpable (>7 frames of slack)")
+	_check(slacks[1] < slacks[0] and slacks[2] < slacks[1], "slack shrinks with row length")
+	_check(slacks[2] < 0.03, "3 people cannot be cleared — must be answered with a lane change")
+	p.free()
+	victim.free()
+
+func _start() -> void:
+	_clear()
+	_train.position = Vector3(0, 0, 0)
+	_train.controls_enabled = false
+	_train.invulnerable_for = 0.0
+	_main.lives = _main.START_LIVES
+	_main.is_game_over = false
+	_train.hit_obstacle.connect(func(_k, _o): _hits += 1)
+	_surviving = true
+
+func _tick() -> void:
+	_survive_frames += 1
+	_peak = maxi(_peak, _main.get_node("Obstacles").get_child_count())
+	if _survive_frames < SURVIVE_FRAMES and not _main.is_game_over:
+		return
+	print("[survive] frames=%d hits=%d peak_obstacles=%d lives=%d dist=%.0fm" % [
+		_survive_frames, _hits, _peak, _main.lives, _main.distance])
+	_check(_hits > 0, "idle train gets hit")
+	_check(_main.coins >= 0, "coin counter is live")
+		# Bound, not a tight fit: the coin arch places 7 coins per occurrence where
+	# the old single leap coin placed 1, so the steady-state population rose from
+	# the teens to about 40. A real leak grows without limit, so a generous
+	# ceiling still catches one.
+	_check(_peak < 90, "obstacles recycled (peak %d alive)" % _peak)
+	_check(_main.lives < _main.START_LIVES, "lives decrease on hit")
+	print("RESULT " + ("PASS" if _fails == 0 else "FAIL x%d" % _fails))
+	get_tree().quit()

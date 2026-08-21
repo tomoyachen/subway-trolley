@@ -1,0 +1,35 @@
+[gd_scene load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://scripts/coin.gd" id="1_coin"]
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_coin"]
+top_radius = 0.36
+bottom_radius = 0.36
+height = 0.09
+radial_segments = 14
+rings = 1
+
+[sub_resource type="StandardMaterial3D" id="Mat_coin"]
+albedo_color = Color(1, 0.82, 0.2, 1)
+metallic = 0.75
+roughness = 0.28
+emission_enabled = true
+emission = Color(1, 0.72, 0.1, 1)
+emission_energy_multiplier = 0.35
+
+[sub_resource type="SphereShape3D" id="SphereShape3D_coin"]
+radius = 0.46
+
+; Sits at y=0.95: inside the grounded train's 0-1.9 body so it is picked up by
+; simply driving through, and still reachable for most of a jump arc.
+[node name="Coin" type="Area3D" groups=["coin", "pickup"]]
+script = ExtResource("1_coin")
+
+[node name="Mesh" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.95, 0)
+mesh = SubResource("CylinderMesh_coin")
+surface_material_override/0 = SubResource("Mat_coin")
+
+[node name="Shape" type="CollisionShape3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.95, 0)
+shape = SubResource("SphereShape3D_coin")

@@ -1,0 +1,632 @@
+extends Node3D
+
+## Endless-runner driver. The train stays at Z=0 and the world scrolls toward
+## it, so distance is a counter rather than a coordinate — no float drift.
+
+## Where new rows appear (negative Z is ahead of the train).
+const SPAWN_Z: float = -110.0
+## Obstacles and sleepers are recycled once they pass this point.
+const DESPAWN_Z: float = 14.0
+## Where a body is definitively behind the train, and therefore spared. The hull
+## ends at +2.8 and a body's hitbox reaches 0.48 along the track, so 3.3 is the
+## first Z at which the two can no longer overlap.
+const PASSED_Z: float = 3.3
+const ROW_GAP_MIN: float = 18.0
+const ROW_GAP_MAX: float = 28.0
+const BASE_SPEED: float = 14.0
+const MAX_SPEED: float = 34.0
+const SPEED_GAIN_PER_METER: float = 0.004
+## Back to five after a spell at ten. Ten was set when a hit was the only thing
+## that could ever move the number; with coins buying lives back at
+## COINS_PER_LIFE and the magnet hoovering up coins, ten meant a run effectively
+## could not be lost, and every individual person stopped mattering.
+const START_LIVES: int = 5
+const GANTRY_CHANCE: float = 0.28
+const COIN_SPACING: float = 3.2
+
+## Coin placement weights. Coins used to go ONLY in the lane a row left clear,
+## which made "grab the coins" and "stay alive" the same action — the whole
+## greed-versus-safety axis was missing and every run had one optimal line.
+## Now most coins ask for something.
+##
+##   SAFE  the old behaviour: free lane, small payout. Keeps a baseline flow.
+##   BAIT  in an OCCUPIED lane, AHEAD of that lane's obstacle. Grab them and you
+##         must switch out before the obstacle arrives. Biggest payout.
+##   LEAP  floating above a body, only reachable mid-jump — so it rewards
+##         choosing the harder answer (jump it) over the safe one (change lane).
+const COIN_PLAN_SAFE: float = 0.34
+const COIN_PLAN_BAIT: float = 0.42
+## Remainder is LEAP.
+const COIN_RUN_SAFE := Vector2i(1, 2)
+const COIN_RUN_BAIT := Vector2i(2, 3)
+## Tighter than the safe-run spacing so a bait run cannot stretch past the row
+## in FRONT of it — see BAIT_ESCAPE_GAP.
+const COIN_SPACING_BAIT: float = 2.4
+
+## How far AHEAD of its obstacle a bait run sits (toward the train). A lane
+## change costs LANE_SWITCH_DISTANCE of track at any speed, so this leaves more
+## than twice the room needed to get out. Asserted in tests.
+##
+## The run also must not stretch past the row in FRONT of it: with 3 coins at
+## 2.4 spacing the far end sits at 8.0 + 4.8 = 12.8, inside ROW_GAP_MIN of 15.
+## The first version reached 18.6 and dumped the player out in front of the
+## PREVIOUS row's obstacle with 3.6m to react.
+const BAIT_ESCAPE_GAP: float = 11.0
+## Half the length of the longest possible row of bodies. The escape gap has to
+## be measured from the row's LEADING EDGE, not its nominal z: three people
+## spread over 2.4m, so the nearest body sits 1.2m closer to the coins than the
+## row centre and the real escape distance was 1.2m shorter than intended.
+const ROW_HALF_LENGTH: float = VICTIM_SPACING * float(MAX_VICTIMS_PER_ROW - 1) * 0.5
+## ARCH: a row of coins tracing the jump itself, peaking directly over the body.
+## Heights are offsets added to the coin's own resting height, so the arch reads
+## 0.95 / 1.85 / 2.75 / 3.65 / 2.75 / 1.85 / 0.95 in world terms.
+##
+## Both numbers are measured, not guessed. The apex sits at 3.65 because the real
+## jump tops out with the train's floor at 3.471 and its box reaching 1.90 above
+## that, so a coin centre is catchable anywhere from 3.01 to 5.83 at the peak.
+##
+## The 2.5m step matters more than it looks. Airtime is 0.717s, which covers 10m
+## of track at BASE_SPEED but 24m at MAX_SPEED, so the arch has to be wide enough
+## that a fast train has not already sailed past the low ends before it comes
+## down. Measured payouts: a 15m arch returns all 7 at both 14 m/s and 34 m/s,
+## while a 10m one returns only 3 at top speed.
+const COIN_ARCH_OFFSETS: Array[float] = [0.0, 0.9, 1.8, 2.7, 1.8, 0.9, 0.0]
+const COIN_ARCH_Z_STEP: float = 2.5
+
+## Coins are worth the current multiplier, which climbs one step per this many
+## coins taken WITHOUT damage and resets on any hit. This is what makes a clean
+## run worth more than a lucky one.
+const COINS_PER_MULTIPLIER_STEP: int = 6
+const MAX_COIN_MULTIPLIER: int = 5
+
+## POWER-UPS.
+##
+## DASH IS DELIBERATELY NOT IMPLEMENTED.
+##
+## Two existing systems make it incoherent rather than merely hard:
+##   * flying clears the aerial coin arch for free, and that arch is the reward
+##     for landing a jump — the skill it pays for would be bypassed
+##   * the curved turnout has nothing to do while the train is off the rails
+## Plowing through instead was worse: this game is about the cost of hitting
+## people, so a power-up that makes hitting them free hollows out the premise.
+## Left out until there is a version that does not fight the rest of the game.
+
+## Magnet reach. Comfortably wider than the 3.0 lane spacing so it pulls from the
+## neighbouring lanes, which is the whole appeal.
+const MAGNET_DURATION: float = 7.0
+const MAGNET_RADIUS: float = 15.0
+const MAGNET_PULL_SPEED: float = 30.0
+## How close a pulled coin has to get before it counts as collected.
+const MAGNET_GRAB_DISTANCE: float = 1.1
+## Chance per row that a magnet appears.
+##
+## Read as a DISTANCE, not as a percentage: rows are 18-28m apart, so 0.04 means
+## one magnet every 23/0.04 = ~575m, about 30 seconds of play. The first version
+## was 0.12 — a magnet every ~190m, which at a 7-second duration meant the pull
+## was running roughly a third of the time and stopped reading as a treat.
+const PICKUP_CHANCE: float = 0.04
+
+## Coins buy lives back, one per this many.
+##
+## The threshold is only CONSUMED when a life is actually restored. Advancing it
+## regardless would waste almost every early one, since a run starts at full
+## health and 100 coins takes a while — so reaching 100 unhurt would silently
+## burn the reward. Unclaimed thresholds instead pay out the moment there is room.
+const COINS_PER_LIFE: int = 100
+## Distance between people tied in the same row.
+const VICTIM_SPACING: float = 1.2
+const MAX_VICTIMS_PER_ROW: int = 3
+## Sleeper proportions follow real track: a tie is roughly 1.8x the gauge in
+## length and the gap between ties is about 2.3x their thickness. The first
+## version was 0.9 thick on a 4.0 pitch — a ratio of 4.4 — which read as a row
+## of planks rather than sleepers.
+const SLEEPER_ACROSS: float = 1.5
+const SLEEPER_THICKNESS: float = 0.26
+const SLEEPER_SPACING: float = 0.65
+## The field covers everything the camera can see, from just behind the train to
+## past the spawn point.
+const SLEEPER_FIELD_BEHIND: float = 16.0
+const SLEEPER_FIELD_AHEAD: float = -132.0
+## Camera shake on impact, in world units, decaying linearly.
+const HIT_SHAKE: float = 0.40
+const SHAKE_DECAY: float = 1.6
+## Nearest row placed by the opening prefill.
+const PREFILL_NEAREST_Z: float = -52.0
+## Ignore restart input for this long after dying.
+const RESTART_LOCKOUT: float = 0.7
+
+## Curved rail transition dropped in when the train changes lanes.
+const RAIL_X_OFFSET: float = 0.425
+## Rail centres sit 0.08 below the railhead, matching the through rails.
+const RAIL_Y: float = -0.08
+
+## How far the train must travel WITHOUT hitting anyone before the current run
+## of bodies counts as finished. Measured in distance, not time, so it behaves
+## identically at 14 m/s and 34 m/s. It only has to separate the gap between
+## people in one row (1.2m) from the gap between rows (15m+), so anything in
+## between works — this sits comfortably in the middle.
+const STREAK_BREAK_DISTANCE: float = 3.0
+
+@export var victim_scene: PackedScene
+@export var gantry_scene: PackedScene
+@export var coin_scene: PackedScene
+@export var rail_transition_scene: PackedScene
+@export var magnet_scene: PackedScene
+## Leave at 0 for a different run every time; set non-zero to reproduce a
+## specific run exactly (useful when playtesting through MCP).
+@export var rng_seed: int = 0
+
+var speed: float = BASE_SPEED
+var distance: float = 0.0
+var lives: int = START_LIVES
+var coins: int = 0
+var coin_multiplier: int = 1
+## People run down this run. NOT derivable from lives: coins buy lives back, so
+## START_LIVES - lives undercounts every run that ever healed.
+var people_hit: int = 0
+## People the train got past untouched. Counted as they cross PASSED_Z, so it
+## only ever covers people the player actually had to answer for.
+var people_saved: int = 0
+var is_game_over: bool = false
+
+var _dist_to_next_row: float = 0.0
+var _sleeper_field: MultiMeshInstance3D
+var _shake: float = 0.0
+var _restart_lockout: float = 0.0
+var _camera_home: Vector3
+
+## True while the train is still mowing through a run of bodies. Mercy frames
+## are withheld until it ends, so plowing through three people costs three
+## lives instead of one.
+var _in_streak: bool = false
+var _streak_distance: float = 0.0
+## Coins taken since the last hit; drives coin_multiplier.
+var _clean_coins: int = 0
+## Coin total the next life is owed at.
+var _next_heal_at: int = COINS_PER_LIFE
+var magnet_left: float = 0.0
+
+## Obstacle layout only. Anything cosmetic must NOT draw from this, or a fixed
+## rng_seed stops reproducing the same run.
+var _rng := RandomNumberGenerator.new()
+## Cosmetics (camera shake). Always randomised, never affects layout.
+var _fx_rng := RandomNumberGenerator.new()
+
+@onready var _train: Node3D = $Train
+@onready var _obstacles: Node3D = $Obstacles
+@onready var _hud: CanvasLayer = $HUD
+@onready var _camera: Camera3D = $Camera3D
+@onready var _audio: Node = $Audio
+
+func _ready() -> void:
+	add_to_group("mcp_watch")
+	if rng_seed == 0:
+		_rng.randomize()
+	else:
+		_rng.seed = rng_seed
+	_fx_rng.randomize()
+	_camera_home = _camera.position
+	_build_sleepers()
+	_train.hit_obstacle.connect(_on_train_hit)
+	_train.coin_collected.connect(_on_coin_collected)
+	_train.pickup_collected.connect(_on_pickup_collected)
+	_train.lane_changed.connect(_on_lane_changed)
+	_prefill_track()
+	_hud.set_lever_lane(_train.lane)
+	_hud.refresh(distance, lives, speed, coins, coin_multiplier)
+
+## Shake runs in _process, not _physics_process, so it stays smooth and keeps
+## going after game over.
+func _process(delta: float) -> void:
+	_process_restart(delta)
+	if _shake <= 0.0:
+		return
+	_shake = maxf(_shake - SHAKE_DECAY * delta, 0.0)
+	if _shake <= 0.0:
+		_camera.position = _camera_home
+		return
+	_camera.position = _camera_home + Vector3(
+		_fx_rng.randf_range(-_shake, _shake),
+		_fx_rng.randf_range(-_shake, _shake) * 0.7,
+		0.0)
+
+func _physics_process(delta: float) -> void:
+	if is_game_over:
+		return
+
+	_tick_powerups(delta)
+	speed = minf(BASE_SPEED + distance * SPEED_GAIN_PER_METER, MAX_SPEED)
+	_audio.set_speed(speed, BASE_SPEED, MAX_SPEED)
+	var travelled := speed * delta
+	distance += travelled
+
+	# Same `travelled` drives the lane change as drives the scroll, so the train
+	# and its curved rails cannot fall out of phase.
+	_train.advance(travelled)
+	_scroll_sleepers(travelled)
+	_scroll_obstacles(travelled)
+	_update_streak(travelled)
+
+	_dist_to_next_row -= travelled
+	if _dist_to_next_row <= 0.0:
+		_spawn_row(SPAWN_Z)
+		_dist_to_next_row = _rng.randf_range(ROW_GAP_MIN, ROW_GAP_MAX)
+
+	_hud.refresh(distance, lives, speed, coins, coin_multiplier)
+
+func _tick_powerups(delta: float) -> void:
+	if magnet_left <= 0.0:
+		return
+	magnet_left = maxf(magnet_left - delta, 0.0)
+	_pull_coins(delta)
+	_hud.set_magnet(magnet_left, MAGNET_DURATION)
+
+## Steers loose coins toward the train while the magnet is up. Collection goes
+## through the normal path, so the multiplier, the sound and the
+## hundred-coins-a-life rule all behave exactly as if they had been driven over.
+func _pull_coins(delta: float) -> void:
+	for child in _obstacles.get_children():
+		if not child.is_in_group("coin"):
+			continue
+		var coin := child as Node3D
+		var offset: Vector3 = _train.position - coin.position
+		var distance_to: float = offset.length()
+		if distance_to > MAGNET_RADIUS:
+			continue
+		if distance_to <= MAGNET_GRAB_DISTANCE:
+			_on_coin_collected(coin as Area3D)
+			continue
+		coin.position += offset.normalized() * MAGNET_PULL_SPEED * delta
+
+func _on_pickup_collected(pickup: Area3D) -> void:
+	if not pickup.take():
+		return
+	magnet_left = MAGNET_DURATION
+	_audio.play_coin(MAX_COIN_MULTIPLIER)
+	_hud.flash_pickup()
+
+## Restart is POLLED, not handled as an event. touch_input.gd synthesises input
+## with Input.action_press(), which updates action state but never produces an
+## InputEvent — so an _unhandled_input() check works with a keyboard and does
+## nothing at all under a finger, which is the only input a phone has.
+func _process_restart(delta: float) -> void:
+	if not is_game_over:
+		return
+	# Swallow input briefly, otherwise the tap that caused the crash also
+	# restarts the run before the player has read the score.
+	_restart_lockout = maxf(_restart_lockout - delta, 0.0)
+	if _restart_lockout <= 0.0 and Input.is_action_just_pressed("jump"):
+		get_tree().reload_current_scene()
+
+# --- world scrolling ---
+
+## y = 0 is the RAILHEAD, not the ground: the train model's wheels bottom out at
+## its own local 0, so the running surface has to be 0 for the wheels to sit on
+## the rails. Sleepers and ballast therefore live at negative Y.
+##
+## Three sleepers per row, one per track — a single tie spanning all three lanes
+## read as one absurdly long sleeper shared by three independent tracks.
+##
+## Realistic spacing needs ~680 sleepers on screen, which is far too many
+## individual nodes for a phone, so the whole field is ONE MultiMesh drawn in a
+## single call.
+func _build_sleepers() -> void:
+	var mesh := BoxMesh.new()
+	mesh.size = Vector3(SLEEPER_ACROSS, 0.16, SLEEPER_THICKNESS)
+
+	var multi := MultiMesh.new()
+	multi.transform_format = MultiMesh.TRANSFORM_3D
+	multi.mesh = mesh
+	var rows := int((SLEEPER_FIELD_BEHIND - SLEEPER_FIELD_AHEAD) / SLEEPER_SPACING)
+	multi.instance_count = rows * Track.LANE_COUNT
+	var index := 0
+	for r in rows:
+		var z := SLEEPER_FIELD_BEHIND - float(r) * SLEEPER_SPACING
+		for lane_x in Track.LANE_X:
+			multi.set_instance_transform(index, Transform3D(Basis(), Vector3(lane_x, 0.0, z)))
+			index += 1
+
+	var material := StandardMaterial3D.new()
+	material.albedo_color = Color(0.23, 0.19, 0.16)
+	material.roughness = 0.9
+
+	_sleeper_field = MultiMeshInstance3D.new()
+	_sleeper_field.multimesh = multi
+	_sleeper_field.material_override = material
+	# Rails occupy -0.16..0, so the sleepers sit directly beneath them.
+	_sleeper_field.position = Vector3(0.0, -0.24, 0.0)
+	add_child(_sleeper_field)
+
+## The field is periodic, so scrolling it by distance MODULO the pitch is
+## seamless and needs no recycling at all — one node moves instead of hundreds.
+func _scroll_sleepers(_travelled: float) -> void:
+	_sleeper_field.position.z = fmod(distance, SLEEPER_SPACING)
+
+func _scroll_obstacles(travelled: float) -> void:
+	for obstacle in _obstacles.get_children():
+		var node := obstacle as Node3D
+		node.position.z += travelled
+		_tally_if_passed(node)
+		if node.position.z > DESPAWN_Z:
+			node.queue_free()
+
+## Counts a person the train got past without touching.
+##
+## Deliberately NOT counted at despawn: DESPAWN_Z is 14m behind the train, so on
+## the frame the last life goes the officer's line would be missing everyone
+## still between the rear coupling and that line.
+##
+## The tally is also NOT `spawned - people_hit`: people still ahead of the train
+## have not been spared, they just have not been reached yet, and the run ends
+## with a track full of them.
+func _tally_if_passed(node: Node3D) -> void:
+	if node.position.z <= PASSED_Z or not node.is_in_group("obstacle"):
+		return
+	if node.has_meta(&"tallied"):
+		return
+	node.set_meta(&"tallied", true)
+	# get() rather than node.struck: this is typed as Node3D, and the flag lives
+	# on the victim/gantry scripts. A struck body normally flies AWAY from the
+	# camera and never reaches PASSED_Z at all, but the guard is what makes that
+	# a detail of the launch tuning rather than a correctness dependency.
+	if not node.get(&"struck"):
+		people_saved += 1
+
+# --- spawning ---
+
+## The visible track starts populated. Spawning only from SPAWN_Z meant the
+## first row had to travel 110m before it was reachable, which read as roughly
+## 150m of empty track at the start of every run.
+func _prefill_track() -> void:
+	var z := PREFILL_NEAREST_Z
+	while z > SPAWN_Z:
+		_spawn_row(z)
+		z -= _rng.randf_range(ROW_GAP_MIN, ROW_GAP_MAX)
+	# z has now passed the spawn point; the next row is due once the world has
+	# scrolled far enough to carry that position up to SPAWN_Z.
+	_dist_to_next_row = SPAWN_Z - z
+
+## Occupies one or two lanes, never all three, so a safe lane always exists.
+func _spawn_row(z: float) -> void:
+	var lanes := _shuffled_lanes()
+	var occupied_count := _rng.randi_range(1, Track.LANE_COUNT - 1)
+	# Which lanes got people ON THE RAILS, as opposed to a gantry. The coin arch
+	# needs this: it is an invitation to JUMP, and a gantry is the one obstacle
+	# that punishes jumping.
+	var ground_lanes: Array[int] = []
+	for i in occupied_count:
+		if _rng.randf() < GANTRY_CHANCE:
+			_add(gantry_scene, lanes[i], z)
+		else:
+			ground_lanes.append(lanes[i])
+			# One to three people, each their own obstacle worth one life, laid
+			# out along the rails and centred on z.
+			var count := _rng.randi_range(1, MAX_VICTIMS_PER_ROW)
+			for k in count:
+				var offset := (float(k) - float(count - 1) * 0.5) * VICTIM_SPACING
+				_add(victim_scene, lanes[i], z + offset)
+	_spawn_coins(lanes, occupied_count, ground_lanes, z)
+
+## Obstacles scroll from -Z toward the train at 0, so the player meets the LESS
+## negative z first. A bait run therefore sits at z + gap — ahead of its
+## obstacle in encounter order, not behind it.
+func _spawn_coins(
+		lanes: Array[int], occupied_count: int, ground_lanes: Array[int], z: float) -> void:
+	var roll := _rng.randf()
+	# An arch over a gantry lane would lure the player into jumping at the one
+	# obstacle that only hits airborne trains. With no ground victims in this row
+	# there is nothing to arch over, so fall back to the safe-lane run.
+	if roll >= COIN_PLAN_SAFE + COIN_PLAN_BAIT and ground_lanes.is_empty():
+		roll = 0.0
+	# A power-up sits in the lane the row left clear, so reaching one is never a
+	# choice between the item and a life.
+	if _rng.randf() < PICKUP_CHANCE:
+		_add(magnet_scene, lanes[occupied_count], z - COIN_SPACING * 2.0)
+
+	if roll < COIN_PLAN_SAFE:
+		var free_lane: int = lanes[occupied_count]
+		for k in _rng.randi_range(COIN_RUN_SAFE.x, COIN_RUN_SAFE.y):
+			_add(coin_scene, free_lane, z - float(k) * COIN_SPACING).add_to_group("coin_safe")
+		return
+
+	var risky_lane: int = lanes[_rng.randi_range(0, occupied_count - 1)]
+	if roll < COIN_PLAN_SAFE + COIN_PLAN_BAIT:
+		for k in _rng.randi_range(COIN_RUN_BAIT.x, COIN_RUN_BAIT.y):
+			_add(coin_scene, risky_lane,
+				z + ROW_HALF_LENGTH + BAIT_ESCAPE_GAP
+					+ float(k) * COIN_SPACING_BAIT).add_to_group("coin_bait")
+		return
+
+	_spawn_arch(ground_lanes[_rng.randi_range(0, ground_lanes.size() - 1)], z)
+
+## An arch of coins over a lane holding people ON THE RAILS, peaking above them.
+## The reward for answering that obstacle with a jump instead of a lane change —
+## which is why it must never appear over a gantry.
+##
+## Laid from the train's side outward: the player meets the LESS negative z
+## first, so index 0 has to be the near, low end or the arch runs backwards and
+## asks for a descent before the climb.
+func _spawn_arch(lane: int, z: float) -> void:
+	var peak := float(COIN_ARCH_OFFSETS.size() - 1) * 0.5
+	for i in COIN_ARCH_OFFSETS.size():
+		var along: float = z + (peak - float(i)) * COIN_ARCH_Z_STEP
+		_add(coin_scene, lane, along, COIN_ARCH_OFFSETS[i]).add_to_group("coin_arch")
+
+func _add(scene: PackedScene, lane: int, z: float, y: float = 0.0) -> Node3D:
+	var node := scene.instantiate() as Node3D
+	node.position = Vector3(Track.LANE_X[lane], y, z)
+	_obstacles.add_child(node)
+	return node
+
+## Fisher-Yates against the seeded RNG, so a fixed rng_seed reproduces a run.
+func _shuffled_lanes() -> Array[int]:
+	var lanes: Array[int] = [0, 1, 2]
+	for i in range(lanes.size() - 1, 0, -1):
+		var j := _rng.randi_range(0, i)
+		var swap := lanes[i]
+		lanes[i] = lanes[j]
+		lanes[j] = swap
+	return lanes
+
+# --- damage, mercy frames and pickups ---
+
+func _on_train_hit(kind: String, obstacle: Area3D) -> void:
+	if is_game_over:
+		return
+
+	# Both kinds are people — one tied to the rails, one strung up on a frame.
+	people_hit += 1
+	lives = maxi(lives - 1, 0)
+	# Any hit wipes the multiplier. Without this the only cost of a collision is
+	# HP, and grabbing every bait run is strictly correct.
+	_clean_coins = 0
+	coin_multiplier = 1
+	_shake = HIT_SHAKE
+	if obstacle.has_method("strike"):
+		# Pass the scroll speed: the launch is computed relative to it so the
+		# body reads as thrown forward at any speed.
+		obstacle.strike(speed)
+	_audio.play_hit(kind)
+	_hud.flash_hit(kind, lives)
+	if lives <= 0:
+		_game_over()
+		return
+	if kind == "gantry":
+		# A single strung-up body is a run of one, so mercy starts immediately.
+		_end_streak()
+	else:
+		_in_streak = true
+		_streak_distance = 0.0
+
+## Mercy frames arrive when the run of bodies ENDS, not on the first hit — so
+## driving straight through three people costs three lives, while the row after
+## it is covered.
+func _update_streak(travelled: float) -> void:
+	if not _in_streak:
+		return
+	_streak_distance += travelled
+	if _streak_distance >= STREAK_BREAK_DISTANCE:
+		_end_streak()
+
+## Swerving out of a row ends the run immediately: the player made a decision,
+## and the reward is that whoever is tied up in the new lane does not also cost
+## a life.
+func _on_lane_changed(from_x: float, to_x: float) -> void:
+	_hud.set_lever_lane(_train.lane)
+	if _in_streak:
+		_end_streak()
+	_lay_rail_transition(from_x, to_x)
+
+## Drops in the pre-baked turnout joining the two lanes.
+##
+## The shape is FIXED — a lane change always covers the same lateral offset over
+## the same length of track with the same easing — so it is baked once by
+## tools/gen_rail_transition.py and simply instantiated here. Building the
+## geometry at runtime on every switch was work that produced the identical mesh
+## every time.
+##
+## Regenerate the scene if LANE_SWITCH_DISTANCE, the lane spacing, or
+## Train.switch_ease() change; the baked curve has to match the path the train
+## actually takes or it visibly rides off its own rails.
+func _lay_rail_transition(from_x: float, to_x: float) -> void:
+	# The baked asset spans exactly one lane gap, so it only lines up when the
+	# switch starts from a lane centre. Train.is_switching() gates the input to
+	# guarantee that; this catches any future path that bypasses the gate.
+	if Track.LANE_X.find(snappedf(from_x, 0.01)) == -1:
+		push_warning("rail transition requested from x=%.3f, not a lane centre" % from_x)
+		return
+	var trail: Node3D = rail_transition_scene.instantiate()
+	trail.position = Vector3(from_x, RAIL_Y, 0.0)
+	# The asset is baked for a RIGHTWARD switch; mirror it for the other way.
+	if to_x < from_x:
+		trail.scale = Vector3(-1.0, 1.0, 1.0)
+	# Scrolls and despawns with everything else, but is NOT an obstacle.
+	trail.add_to_group("decor")
+	_obstacles.add_child(trail)
+
+func _end_streak() -> void:
+	_in_streak = false
+	_streak_distance = 0.0
+	_train.grant_invulnerability()
+
+func _on_coin_collected(coin: Area3D) -> void:
+	# Claim it FIRST. area_entered can fire twice for the same coin, and paying
+	# before claiming hands out the reward twice.
+	if not coin.collect():
+		return
+	coins += coin_multiplier
+	_clean_coins += 1
+	coin_multiplier = mini(
+		1 + _clean_coins / COINS_PER_MULTIPLIER_STEP, MAX_COIN_MULTIPLIER)
+	_audio.play_coin(coin_multiplier)
+	_grant_owed_lives()
+	_hud.refresh(distance, lives, speed, coins, coin_multiplier)
+
+## Pays out every life the coin total has earned, while there is room for it. A
+## while loop rather than a single check: one pickup is worth up to
+## MAX_COIN_MULTIPLIER, and several thresholds can be owed at once if they went
+## unclaimed at full health.
+func _grant_owed_lives() -> void:
+	var healed := 0
+	while coins >= _next_heal_at and lives < START_LIVES:
+		lives += 1
+		_next_heal_at += COINS_PER_LIFE
+		healed += 1
+	if healed > 0:
+		_hud.flash_heal(healed)
+
+func _game_over() -> void:
+	is_game_over = true
+	# The rolling noise has to stop or the wreck keeps accelerating audibly.
+	_audio.set_running(false)
+	_restart_lockout = RESTART_LOCKOUT
+	_train.controls_enabled = false
+	_hud.show_game_over(distance, coins, people_hit, people_saved)
+
+# --- agent observation ---
+
+## Plain scalars only — the MCP bridge cannot serialize Vector2/Vector3.
+func _mcp_state() -> Dictionary:
+	return {
+		"distance_m": snappedf(distance, 0.01),
+		"speed": snappedf(speed, 0.01),
+		"lives": lives,
+		"max_lives": START_LIVES,
+		"coins": coins,
+		"people_hit": people_hit,
+		"people_saved": people_saved,
+		"magnet_left": snappedf(magnet_left, 0.01),
+		"coin_multiplier": coin_multiplier,
+		"is_game_over": is_game_over,
+		"in_streak": _in_streak,
+		"obstacle_count": _obstacles.get_child_count(),
+		"upcoming": _upcoming(),
+		"lane_x": Track.LANE_X,
+		"max_speed": MAX_SPEED,
+	}
+
+## The next few things ahead, nearest first — lets an agent verify a dodge or a
+## pickup was correct without taking a screenshot.
+func _upcoming() -> Array:
+	var ahead: Array = []
+	for obstacle in _obstacles.get_children():
+		var node := obstacle as Node3D
+		if node.position.z > 2.0:
+			continue
+		# Scenery shares the Obstacles node so it scrolls for free, but it must
+		# never be reported as something to dodge or collect. The old default of
+		# "coin" for anything ungrouped made rail transitions look collectable.
+		if not (node.is_in_group("obstacle") or node.is_in_group("coin")):
+			continue
+		var kind := "coin"
+		if node.is_in_group("gantry"):
+			kind = "gantry"
+		elif node.is_in_group("victim"):
+			kind = "victim"
+		ahead.append({
+			"lane": Track.LANE_X.find(snappedf(node.position.x, 0.01)),
+			"kind": kind,
+			"distance_m": snappedf(-node.position.z, 0.01),
+		})
+	ahead.sort_custom(func(a, b): return a["distance_m"] < b["distance_m"])
+	return ahead.slice(0, 8)

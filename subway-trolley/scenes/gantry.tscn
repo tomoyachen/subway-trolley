@@ -1,0 +1,74 @@
+[gd_scene load_steps=5 format=3]
+
+[ext_resource type="Script" path="res://scripts/gantry.gd" id="1_gantry"]
+
+[sub_resource type="BoxMesh" id="BoxMesh_beam"]
+size = Vector3(2.7, 0.26, 0.24)
+
+[sub_resource type="BoxMesh" id="BoxMesh_post"]
+size = Vector3(0.3, 3.4, 0.3)
+
+; Timber, not steel: a rough sawn-wood frame suits a scene where the hazard is
+; someone roped to it.
+[sub_resource type="StandardMaterial3D" id="Mat_steel"]
+albedo_color = Color(0.44, 0.30, 0.18, 1)
+metallic = 0.0
+roughness = 0.9
+
+; Hitbox unchanged from the old sign: 2.15 - 2.75, which clears the grounded
+; train's 1.90 roof by 0.25 and connects as soon as the player leaves the
+; ground. Swapping the sign for a body is purely visual.
+[sub_resource type="BoxShape3D" id="BoxShape3D_bar"]
+size = Vector3(1.3, 0.6, 1.2)
+
+; The posts are solid timber, so they collide. They sit at +/-1.3 — inside the
+; corridor a lane change sweeps through — which means a gantry also forbids
+; CHANGING LANES at its position, not just jumping. Passing it grounded and in
+; lane is still completely clear: the train is 1.6 wide, so at a lane centre it
+; spans +/-0.8 against posts starting at 1.15.
+[sub_resource type="BoxShape3D" id="BoxShape3D_post"]
+size = Vector3(0.3, 3.4, 0.3)
+
+[node name="Gantry" type="Area3D" groups=["gantry", "obstacle"]]
+script = ExtResource("1_gantry")
+
+; The timber and the rope strand live together under Frame so an impact can
+; fling the whole structure as ONE piece while the body separates from it.
+; Declared before its children — a .tscn parent must precede them.
+[node name="Frame" type="Node3D" parent="."]
+
+; The frame the body is tied to. The beam sits just above the body so the rope
+; straps read as holding it up rather than floating.
+[node name="Beam" type="MeshInstance3D" parent="Frame"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.92, 0)
+mesh = SubResource("BoxMesh_beam")
+surface_material_override/0 = SubResource("Mat_steel")
+
+; Posts run from the BALLAST (-0.34) up to the beam, not from the railhead —
+; starting at y=0.10 left them hanging 0.44 above the ground.
+[node name="PostLeft" type="MeshInstance3D" parent="Frame"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.3, 1.36, 0)
+mesh = SubResource("BoxMesh_post")
+surface_material_override/0 = SubResource("Mat_steel")
+
+[node name="PostRight" type="MeshInstance3D" parent="Frame"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.3, 1.36, 0)
+mesh = SubResource("BoxMesh_post")
+surface_material_override/0 = SubResource("Mat_steel")
+
+; PersonBody.build() puts the body's underside at the node's local y=0, so this
+; node sits at the BOTTOM of the hitbox (2.45 - 0.30) rather than its centre.
+[node name="Body" type="Node3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.15, 0)
+
+[node name="Shape" type="CollisionShape3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.45, 0)
+shape = SubResource("BoxShape3D_bar")
+
+[node name="ShapePostLeft" type="CollisionShape3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.3, 1.36, 0)
+shape = SubResource("BoxShape3D_post")
+
+[node name="ShapePostRight" type="CollisionShape3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.3, 1.36, 0)
+shape = SubResource("BoxShape3D_post")

@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "godot-mcp": {
+      "command": "/opt/homebrew/bin/npx",
+      "args": ["-y", "@satelliteoflove/godot-mcp@4"],
+      "env": {
+        "PATH": "/opt/homebrew/bin:/usr/bin:/bin"
+      },
+      "comment": "godot-mcp 需要 Node >= 20。这台机器 PATH 里 nvm 默认是 v16.16.0，所以显式指向 Homebrew 的 node/npx。"
+    }
+  }
+}

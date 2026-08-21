@@ -1,0 +1,42 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/train.gd" id="1_train"]
+[ext_resource type="PackedScene" path="res://assets/kenney/train-electric-subway-a.glb" id="2_cab"]
+
+; Two cars, 6.29 long visually. Deliberately shorter than that so the player is
+; never hit by the very tip of either end — but note the length is NOT free:
+; every metre of train lengthens the Z overlap with an obstacle, which shrinks
+; the jump timing window. JUMP_VELOCITY in train.gd is tuned against this
+; number, so changing one without the other silently breaks jumping.
+[sub_resource type="BoxShape3D" id="BoxShape3D_hull"]
+size = Vector3(1.6, 1.9, 5.6)
+
+[node name="Train" type="Node3D"]
+script = ExtResource("1_train")
+
+[node name="Body" type="Node3D" parent="."]
+
+; Each Kenney car measures 1.35 x 1.571 x 2.600. Uniform scale 1.209 brings the
+; height to 1.90 to match the collision box, giving a car length of 3.144 — so
+; the two cars sit at z = -/+1.572 and butt against each other.
+;
+; ORIENTATION: the model's nose points at +Z. Its own mesh names prove it —
+; "wheels-front" sits at z +0.169..+0.931 while "wheels-back" sits at
+; -0.931..-0.169. Travel is toward -Z, so the LEADING car must be turned 180
+; degrees or the train drives backwards (which it silently did for a while).
+; The trailing car stays unrotated, putting a cab at each end facing outward,
+; the way a real double-ended metro set is built.
+;
+; The 180-degree turn mirrors X, so the cab's off-centre bbox (-0.763..0.587)
+; becomes (-0.587..0.763) and its centring shift flips sign with it.
+[node name="Cab" parent="Body" instance=ExtResource("2_cab")]
+transform = Transform3D(-1.209, 0, 0, 0, 1.209, 0, 0, 0, -1.209, -0.106, 0, -1.572)
+
+[node name="Car" parent="Body" instance=ExtResource("2_cab")]
+transform = Transform3D(1.209, 0, 0, 0, 1.209, 0, 0, 0, 1.209, 0.106, 0, 1.572)
+
+[node name="Area" type="Area3D" parent="."]
+
+[node name="Shape" type="CollisionShape3D" parent="Area"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.95, 0)
+shape = SubResource("BoxShape3D_hull")
