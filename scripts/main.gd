@@ -22,6 +22,26 @@ const SPEED_GAIN_PER_METER: float = 0.004
 ## could not be lost, and every individual person stopped mattering.
 const START_LIVES: int = 5
 const GANTRY_CHANCE: float = 0.28
+## Chance that an occupied lane holds a boulder instead of people. Rocks are the
+## only thing that costs HP, so this is the real difficulty dial.
+const ROCK_CHANCE: float = 0.22
+
+## CONSCIENCE, not health. Hitting people costs this and nothing else; hitting
+## rock costs health and nothing else. The two are deliberately separate axes:
+##   * survival is a skill question — dodge the boulders
+##   * conscience is a moral one — when you cannot dodge everything, who goes under
+## Making people cost HP collapsed the second axis into the first, so "hit one
+## instead of three" was just an efficiency play, indistinguishable from any other
+## runner's damage avoidance.
+##
+## Zero is NOT a lose condition. Running out of conscience does not stop the
+## train; it is the number the run is judged by afterwards.
+##
+## Deliberately NOT on the HUD. A live counter turns it into a resource to
+## manage, and this is meant to be a tally you are confronted with at the end —
+## the officer's line is where it surfaces.
+const MORALITY_START: int = 100
+const MORALITY_PER_PERSON: int = 5
 const COIN_SPACING: float = 3.2
 
 ## Coin placement weights. Coins used to go ONLY in the lane a row left clear,
@@ -140,18 +160,12 @@ const RAIL_X_OFFSET: float = 0.425
 ## Rail centres sit 0.08 below the railhead, matching the through rails.
 const RAIL_Y: float = -0.08
 
-## How far the train must travel WITHOUT hitting anyone before the current run
-## of bodies counts as finished. Measured in distance, not time, so it behaves
-## identically at 14 m/s and 34 m/s. It only has to separate the gap between
-## people in one row (1.2m) from the gap between rows (15m+), so anything in
-## between works — this sits comfortably in the middle.
-const STREAK_BREAK_DISTANCE: float = 3.0
-
 @export var victim_scene: PackedScene
 @export var gantry_scene: PackedScene
 @export var coin_scene: PackedScene
 @export var rail_transition_scene: PackedScene
 @export var magnet_scene: PackedScene
+@export var rock_scene: PackedScene
 ## Leave at 0 for a different run every time; set non-zero to reproduce a
 ## specific run exactly (useful when playtesting through MCP).
 @export var rng_seed: int = 0
@@ -164,6 +178,8 @@ var coin_multiplier: int = 1
 ## People run down this run. NOT derivable from lives: coins buy lives back, so
 ## START_LIVES - lives undercounts every run that ever healed.
 var people_hit: int = 0
+## Conscience left. Only people move it, and only downward.
+var morality: int = MORALITY_START
 ## People the train got past untouched. Counted as they cross PASSED_Z, so it
 ## only ever covers people the player actually had to answer for.
 var people_saved: int = 0
@@ -175,11 +191,6 @@ var _shake: float = 0.0
 var _restart_lockout: float = 0.0
 var _camera_home: Vector3
 
-## True while the train is still mowing through a run of bodies. Mercy frames
-## are withheld until it ends, so plowing through three people costs three
-## lives instead of one.
-var _in_streak: bool = false
-var _streak_distance: float = 0.0
 ## Coins taken since the last hit; drives coin_multiplier.
 var _clean_coins: int = 0
 ## Coin total the next life is owed at.
@@ -245,7 +256,6 @@ func _physics_process(delta: float) -> void:
 	_train.advance(travelled)
 	_scroll_sleepers(travelled)
 	_scroll_obstacles(travelled)
-	_update_streak(travelled)
 
 	_dist_to_next_row -= travelled
 	if _dist_to_next_row <= 0.0:
@@ -360,7 +370,11 @@ func _scroll_obstacles(travelled: float) -> void:
 ## have not been spared, they just have not been reached yet, and the run ends
 ## with a track full of them.
 func _tally_if_passed(node: Node3D) -> void:
+	# Rocks are in the obstacle group but are not people, so they must not land
+	# in a count the officer reads out as lives spared.
 	if node.position.z <= PASSED_Z or not node.is_in_group("obstacle"):
+		return
+	if node.is_in_group("rock"):
 		return
 	if node.has_meta(&"tallied"):
 		return
@@ -395,12 +409,19 @@ func _spawn_row(z: float) -> void:
 	# that punishes jumping.
 	var ground_lanes: Array[int] = []
 	for i in occupied_count:
-		if _rng.randf() < GANTRY_CHANCE:
+		var roll := _rng.randf()
+		if roll < GANTRY_CHANCE:
 			_add(gantry_scene, lanes[i], z)
+		elif roll < GANTRY_CHANCE + ROCK_CHANCE:
+			# A boulder, and the only thing in the row that can cost a life. Not
+			# added to ground_lanes: the coin arch is an invitation to jump, and
+			# its apex was measured against a person's height. Arching over a
+			# rock would be asking for a jump this arch was never timed for.
+			_add(rock_scene, lanes[i], z)
 		else:
 			ground_lanes.append(lanes[i])
-			# One to three people, each their own obstacle worth one life, laid
-			# out along the rails and centred on z.
+			# One to three people, each carrying their own hitbox and their own
+			# share of the conscience cost, laid out along the rails around z.
 			var count := _rng.randi_range(1, MAX_VICTIMS_PER_ROW)
 			for k in count:
 				var offset := (float(k) - float(count - 1) * 0.5) * VICTIM_SPACING
@@ -470,51 +491,41 @@ func _shuffled_lanes() -> Array[int]:
 
 # --- damage, mercy frames and pickups ---
 
+## Rocks cost health, people cost conscience. Nothing costs both.
 func _on_train_hit(kind: String, obstacle: Area3D) -> void:
 	if is_game_over:
 		return
+	if kind == "rock":
+		# Mercy frames exist ONLY for rocks, because only rocks can end the run.
+		# Two boulders landing within the window would take two lives for what
+		# reads as one collision.
+		if _train.invulnerable_for > 0.0:
+			return
+		lives = maxi(lives - 1, 0)
+		_train.grant_invulnerability()
+	else:
+		# Both other kinds are people — one tied to the rails, one strung up on a
+		# frame. NO invulnerability check: a person under the train is a person
+		# hit, always. Mercy frames protect the train, not the conscience.
+		people_hit += 1
+		morality = maxi(morality - MORALITY_PER_PERSON, 0)
 
-	# Both kinds are people — one tied to the rails, one strung up on a frame.
-	people_hit += 1
-	lives = maxi(lives - 1, 0)
-	# Any hit wipes the multiplier. Without this the only cost of a collision is
-	# HP, and grabbing every bait run is strictly correct.
+	# Any hit wipes the multiplier. Without this, ploughing through a row is free
+	# whenever the player is already out of conscience.
 	_clean_coins = 0
 	coin_multiplier = 1
 	_shake = HIT_SHAKE
 	if obstacle.has_method("strike"):
 		# Pass the scroll speed: the launch is computed relative to it so the
-		# body reads as thrown forward at any speed.
+		# debris reads as thrown forward at any speed.
 		obstacle.strike(speed)
 	_audio.play_hit(kind)
 	_hud.flash_hit(kind, lives)
 	if lives <= 0:
 		_game_over()
-		return
-	if kind == "gantry":
-		# A single strung-up body is a run of one, so mercy starts immediately.
-		_end_streak()
-	else:
-		_in_streak = true
-		_streak_distance = 0.0
 
-## Mercy frames arrive when the run of bodies ENDS, not on the first hit — so
-## driving straight through three people costs three lives, while the row after
-## it is covered.
-func _update_streak(travelled: float) -> void:
-	if not _in_streak:
-		return
-	_streak_distance += travelled
-	if _streak_distance >= STREAK_BREAK_DISTANCE:
-		_end_streak()
-
-## Swerving out of a row ends the run immediately: the player made a decision,
-## and the reward is that whoever is tied up in the new lane does not also cost
-## a life.
 func _on_lane_changed(from_x: float, to_x: float) -> void:
 	_hud.set_lever_lane(_train.lane)
-	if _in_streak:
-		_end_streak()
 	_lay_rail_transition(from_x, to_x)
 
 ## Drops in the pre-baked turnout joining the two lanes.
@@ -543,11 +554,6 @@ func _lay_rail_transition(from_x: float, to_x: float) -> void:
 	# Scrolls and despawns with everything else, but is NOT an obstacle.
 	trail.add_to_group("decor")
 	_obstacles.add_child(trail)
-
-func _end_streak() -> void:
-	_in_streak = false
-	_streak_distance = 0.0
-	_train.grant_invulnerability()
 
 func _on_coin_collected(coin: Area3D) -> void:
 	# Claim it FIRST. area_entered can fire twice for the same coin, and paying
@@ -594,11 +600,12 @@ func _mcp_state() -> Dictionary:
 		"max_lives": START_LIVES,
 		"coins": coins,
 		"people_hit": people_hit,
+		"morality": morality,
+		"max_morality": MORALITY_START,
 		"people_saved": people_saved,
 		"magnet_left": snappedf(magnet_left, 0.01),
 		"coin_multiplier": coin_multiplier,
 		"is_game_over": is_game_over,
-		"in_streak": _in_streak,
 		"obstacle_count": _obstacles.get_child_count(),
 		"upcoming": _upcoming(),
 		"lane_x": Track.LANE_X,
@@ -623,6 +630,8 @@ func _upcoming() -> Array:
 			kind = "gantry"
 		elif node.is_in_group("victim"):
 			kind = "victim"
+		elif node.is_in_group("rock"):
+			kind = "rock"
 		ahead.append({
 			"lane": Track.LANE_X.find(snappedf(node.position.x, 0.01)),
 			"kind": kind,

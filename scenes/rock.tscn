@@ -1,0 +1,21 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/rock.gd" id="1_rock"]
+
+; Deliberately SMALLER than the model in every axis: an obstacle whose hitbox
+; exceeds its visual stops the train on air. Measured, not derived — the boulder
+; is drawn from y -0.065 to 0.674 (it sits slightly sunk into the ballast), so
+; 0.67 tall from the railhead is the most that stays inside the silhouette.
+; That also keeps it a hair under a person's 0.72, so the jump window that
+; clears a body clears a boulder too, and there is only one timing to learn.
+[sub_resource type="BoxShape3D" id="BoxShape3D_rock"]
+size = Vector3(1.3, 0.67, 1.24)
+
+[node name="Rock" type="Area3D" groups=["obstacle", "rock"]]
+script = ExtResource("1_rock")
+
+[node name="Body" type="Node3D" parent="."]
+
+[node name="Shape" type="CollisionShape3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.335, 0)
+shape = SubResource("BoxShape3D_rock")

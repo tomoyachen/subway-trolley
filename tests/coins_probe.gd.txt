@@ -50,7 +50,8 @@ func _audit_placement() -> void:
 		var entry := {"lane": Track.LANE_X.find(snappedf(node.position.x, 0.01)),
 			"z": node.position.z, "y": node.position.y,
 			"arch": node.is_in_group("coin_arch"),
-			"gantry": node.is_in_group("gantry")}
+			"gantry": node.is_in_group("gantry"),
+			"rock": node.is_in_group("rock")}
 		if node.is_in_group("coin"):
 			coins.append(entry)
 		elif node.is_in_group("obstacle"):
@@ -85,21 +86,26 @@ func _audit_placement() -> void:
 	_check(arch > 0, "ARCH coins occur")
 	_check(arch % COIN_ARCH_LEN == 0, "arches are always complete (%d coins)" % arch)
 
-	# An arch invites a JUMP. A gantry is the one obstacle that ONLY hits an
-	# airborne train. An arch over a gantry lane therefore lures the player into
-	# the single action that cannot work there — so it must never happen.
-	var gantry_cells := {}
+	# An arch invites a JUMP, and it exists to reward answering a ROW OF PEOPLE
+	# that way. Two obstacles must never sit under one:
+	#   gantry — the one obstacle that ONLY hits an airborne train, so the arch
+	#            would be luring the player into the single action that fails
+	#   rock   — clearable, but the arch's apex and 15m span were measured against
+	#            a person's height; arching over a boulder is asking for a jump
+	#            this arch was never timed for
+	var forbidden_cells := {}
 	for b in blockers:
-		if b["gantry"]:
-			gantry_cells[Vector2i(int(b["lane"]), int(round(b["z"] / 4.0)))] = true
-	var over_gantry := 0
+		if b["gantry"] or b["rock"]:
+			forbidden_cells[Vector2i(int(b["lane"]), int(round(b["z"] / 4.0)))] = true
+	var over_forbidden := 0
 	for coin in coins:
 		if not coin["arch"]:
 			continue
-		if gantry_cells.has(Vector2i(int(coin["lane"]), int(round(coin["z"] / 4.0)))):
-			over_gantry += 1
-	print("[arch] %d arch coins, %d sharing a cell with a gantry" % [arch, over_gantry])
-	_check(over_gantry == 0, "no arch coin sits over a gantry")
+		if forbidden_cells.has(Vector2i(int(coin["lane"]), int(round(coin["z"] / 4.0)))):
+			over_forbidden += 1
+	print("[arch] %d arch coins, %d sharing a cell with a gantry or a rock" % [
+		arch, over_forbidden])
+	_check(over_forbidden == 0, "no arch coin sits over a gantry or a rock")
 
 	# The fairness bar is the real one: EVERY ground coin must leave more track
 	# than a lane change costs, with margin — whichever row the next obstacle in

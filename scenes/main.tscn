@@ -7,6 +7,7 @@
 [ext_resource type="PackedScene" path="res://scenes/hud.tscn" id="6_hud"]
 [ext_resource type="PackedScene" path="res://scenes/coin.tscn" id="7_coin"]
 [ext_resource type="PackedScene" path="res://scenes/magnet.tscn" id="17_magnet"]
+[ext_resource type="PackedScene" path="res://scenes/rock.tscn" id="18_rock"]
 [ext_resource type="Script" path="res://scripts/touch_input.gd" id="8_touch"]
 [ext_resource type="Script" path="res://scripts/pause_gate.gd" id="9_pause"]
 [ext_resource type="PackedScene" path="res://scenes/rail_transition.tscn" id="16_rail"]
@@ -55,6 +56,7 @@ victim_scene = ExtResource("4_victim")
 gantry_scene = ExtResource("5_gantry")
 coin_scene = ExtResource("7_coin")
 magnet_scene = ExtResource("17_magnet")
+rock_scene = ExtResource("18_rock")
 rail_transition_scene = ExtResource("16_rail")
 
 [node name="WorldEnvironment" type="WorldEnvironment" parent="."]

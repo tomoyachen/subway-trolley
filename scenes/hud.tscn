@@ -278,7 +278,7 @@ offset_bottom = 116.0
 theme_override_fonts/font = ExtResource("2_display")
 theme_override_font_sizes/font_size = 48
 horizontal_alignment = 1
-text = "你被逮捕了"
+text = "Game Over"
 
 ; The line breaks itself with \n from hud.gd. autowrap is only a backstop for
 ; four-digit counts on a long run — a 26-wide inset leaves ~388px, and the

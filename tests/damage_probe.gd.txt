@@ -1,19 +1,22 @@
 extends Node
 
-## Damage + mercy-frame rules.
+## The two-currency damage rules.
 ##
 ##   cp tests/damage_probe.gd.txt _dmg.gd
 ##   cp tests/damage_probe.tscn.txt _dmg.tscn
 ##   godot --headless res://_dmg.tscn --quit-after 400000
 ##   rm -f _dmg.gd _dmg.gd.uid _dmg.tscn
 ##
-## The rules under test:
-##   * one life per person actually run over, NOT per row
-##   * no mercy frames WHILE plowing through a row (3 people = 3 lives)
-##   * mercy frames the moment the row ends, so the NEXT row is free
-##   * swerving out of a row ends it immediately and the new lane is free
-##   * people_saved counts everyone the train got PAST untouched — once each,
-##     never a body it ran over, and never one still ahead of it
+## People cost CONSCIENCE, rocks cost HEALTH, and nothing costs both. Every
+## assertion below is about keeping those two pools separate, because the whole
+## design rests on it:
+##   * a person never touches lives, however many of them go under the train
+##   * a rock never touches morality
+##   * mercy frames cover rocks (only rocks can end the run) and pointedly do
+##     NOT cover people — a body one frame after a boulder still counts
+##   * the run ends when lives hit zero, and morality hitting zero does nothing
+##   * people_saved counts people the train got PAST untouched: once each, never
+##     one it ran over, never one still ahead, and never a rock
 
 var _main: Node3D
 var _train: Node3D
@@ -21,12 +24,15 @@ var _fails := 0
 var _case := 0
 var _frames := 0
 var _lives_at_start := 0
-var _swerved := false
+var _morality_at_start := 0
 var _saved_at_start := 0
 var _hits_at_start := 0
+var _swerved := false
 ## Sampled while the row is still ahead of the train, to prove the tally is not
 ## just "everything that has ever spawned".
 var _saved_in_flight := -1
+
+const LAST_CASE := 8
 
 func _ready() -> void:
 	_main = load("res://scenes/main.tscn").instantiate()
@@ -53,18 +59,24 @@ func _row(lane: int, count: int, z: float) -> void:
 		v.position = Vector3(Track.LANE_X[lane], 0.0, z + offset)
 		_main.get_node("Obstacles").add_child(v)
 
+func _rock(lane: int, z: float) -> void:
+	var r: Node3D = load("res://scenes/rock.tscn").instantiate()
+	r.position = Vector3(Track.LANE_X[lane], 0.0, z)
+	_main.get_node("Obstacles").add_child(r)
+
 func _begin() -> void:
 	_clear()
 	_frames = 0
 	_swerved = false
 	_main.lives = _main.START_LIVES
+	_main.morality = _main.MORALITY_START
 	_main.is_game_over = false
 	_train.invulnerable_for = 0.0
 	_train.lane = 1
 	_train.position = Vector3(Track.LANE_X[1], 0.0, 0.0)
 	_train.controls_enabled = false
-	_main._in_streak = false
 	_lives_at_start = _main.lives
+	_morality_at_start = _main.morality
 	_saved_at_start = _main.people_saved
 	_hits_at_start = _main.people_hit
 	_saved_in_flight = -1
@@ -74,80 +86,110 @@ func _begin() -> void:
 		1:
 			_row(1, 1, -30.0)
 		2:
-			# Two rows, close enough that mercy frames from the first should
-			# still be running when the second arrives.
-			_row(1, 3, -30.0)
-			_row(1, 3, -47.0)
+			_rock(1, -30.0)
 		3:
-			# Swerve after the first body: lane 0 is also full, and should be
-			# free because changing lanes ends the run.
-			_row(1, 3, -30.0)
-			_row(0, 3, -30.0)
+			# Two boulders inside one mercy window. Should cost ONE life: it reads
+			# as a single collision.
+			_rock(1, -30.0)
+			_rock(1, -26.0)
 		4:
-			# Three people the train never touches: it stays in lane 1, they are
-			# roped to lane 0.
-			_row(0, 3, -30.0)
+			# A rock, then people immediately behind it. The mercy frames the rock
+			# grants must not also absolve the bodies.
+			_rock(1, -30.0)
+			_row(1, 2, -27.0)
 		5:
-			# One person directly in front. Hitting someone must not also count
-			# them as spared.
+			# Three people the train never touches, roped to the lane it is not in.
+			_row(0, 3, -30.0)
+		6:
+			# One person directly in front: hitting them must not count as saving
+			# them.
 			_row(1, 1, -30.0)
+		7:
+			# A rock passing untouched must not be counted as a person spared.
+			_rock(0, -30.0)
+		8:
+			# Enough boulders to run the train out of lives — spaced BEYOND the
+			# mercy window. At BASE_SPEED 1.3s of invulnerability covers 18.2m,
+			# so 6m spacing would (correctly) cost one life for the lot and this
+			# case would be testing case 3 again.
+			for i in _main.START_LIVES + 2:
+				_rock(1, -30.0 - float(i) * 22.0)
 
 func _physics_process(_d: float) -> void:
 	_frames += 1
-	if _case == 3 and not _swerved and _main.lives < _lives_at_start:
-		# React the instant the first body registers, through the REAL input
-		# path. Setting _train.lane directly skips the eased switch entirely —
-		# the train teleports into the next lane and mows down the row waiting
-		# there, which reads as "swerving costs 4 lives" when it costs 1.
-		_train.controls_enabled = true
-		Input.action_press("move_left")
-		_swerved = true
-	elif _case == 3 and _swerved:
-		Input.action_release("move_left")
-	# Sampled while the row is provably still ahead: 100 frames is ~23m of track
-	# against a 30m head start.
+	# 100 frames is ~23m of track against a 30m head start, so the row is still
+	# provably ahead of the train here.
 	if _frames == 100 and _saved_in_flight < 0:
 		_saved_in_flight = _main.people_saved - _saved_at_start
-	if _frames < 400:
+	# Case 8 has to cover START_LIVES boulders 22m apart, which is 110m+ of track.
+	if _frames < (900 if _case == 8 else 400):
 		return
 	var lost: int = _lives_at_start - _main.lives
+	var moral: int = _morality_at_start - _main.morality
 	var saved: int = _main.people_saved - _saved_at_start
 	var hit: int = _main.people_hit - _hits_at_start
+	var per: int = _main.MORALITY_PER_PERSON
 	match _case:
 		0:
-			_check(lost == 3, "plowing a 3-person row costs 3 lives (lost %d)" % lost)
+			_check(lost == 0, "ploughing 3 people costs NO life (lost %d)" % lost)
+			_check(hit == 3, "all 3 bodies counted (got %d)" % hit)
+			_check(moral == 3 * per, "3 people cost 3x conscience (%d, expected %d)" % [
+				moral, 3 * per])
 		1:
-			_check(lost == 1, "a lone person costs 1 life (lost %d)" % lost)
+			_check(lost == 0, "one person costs no life (lost %d)" % lost)
+			_check(moral == per, "one person costs one share of conscience (%d)" % moral)
 		2:
-			_check(lost == 3, "second row within mercy window is free (lost %d)" % lost)
+			_check(lost == 1, "a rock costs 1 life (lost %d)" % lost)
+			_check(moral == 0, "a rock costs NO conscience (lost %d)" % moral)
+			_check(hit == 0, "a rock is not a person (people_hit %+d)" % hit)
 		3:
-			_check(lost == 1, "swerving out after one body costs 1 life (lost %d)" % lost)
+			_check(lost == 1, "two rocks inside the mercy window cost 1 life (lost %d)" % lost)
 		4:
+			_check(lost == 1, "the rock cost its life (lost %d)" % lost)
+			# The point of the case: mercy frames are for the train, not the
+			# conscience. Bodies hit during them still count.
+			_check(hit == 2, "people hit during rock mercy frames still count (got %d)" % hit)
+			_check(moral == 2 * per, "and still cost conscience (%d, expected %d)" % [
+				moral, 2 * per])
+		5:
 			_check(_saved_in_flight == 0,
 				"people ahead of the train are not spared yet (counted %d)" % _saved_in_flight)
 			# Exactly 3, not 3-or-more: without the once-only guard each body
 			# would be re-counted on every frame it spends behind the train.
 			_check(saved == 3, "3 people passed untouched count as 3 saved (got %d)" % saved)
 			_check(hit == 0, "nobody was hit in the clear lane (got %d)" % hit)
-		5:
+		6:
 			_check(hit == 1, "the person in lane costs 1 hit (got %d)" % hit)
 			_check(saved == 0, "a person run over is never also counted as saved (got %d)" % saved)
+		7:
+			_check(saved == 0, "a rock that passes is not a person spared (got %d)" % saved)
+		8:
+			_check(_main.lives == 0, "boulders can end the run (lives %d)" % _main.lives)
+			_check(_main.is_game_over, "and the run actually ended")
 	_case += 1
-	if _case > 5:
-		# people_hit must survive healing. START_LIVES - lives is NOT the body
-		# count: coins buy lives back, so any run that ever healed undercounts.
-		var hits_before: int = _main.people_hit
-		_main.lives = _main.START_LIVES - 4
-		_main.coins = _main.COINS_PER_LIFE * 2
-		_main._next_heal_at = _main.COINS_PER_LIFE
-		_main._grant_owed_lives()
-		print("[count] people_hit=%d  lives=%d/%d after healing" % [
-			_main.people_hit, _main.lives, _main.START_LIVES])
-		_check(_main.people_hit == hits_before, "healing does not erase the body count")
-		_check(_main.people_hit > 0, "the body count recorded the run's hits")
-		_check(_main.START_LIVES - _main.lives != _main.people_hit,
-			"body count is not merely lives lost once healing has happened")
+	if _case > LAST_CASE:
+		_report_ledger()
 		print("RESULT " + ("PASS" if _fails == 0 else "FAIL x%d" % _fails))
 		get_tree().quit()
 		return
 	_begin()
+
+## Conscience is a LEDGER, not a health bar: it must survive coin healing, it
+## must not end the run when it empties, and it must not be derivable from lives.
+func _report_ledger() -> void:
+	_clear()
+	_main.is_game_over = false
+	_main.lives = _main.START_LIVES - 2
+	_main.morality = 0
+	_main.coins = _main.COINS_PER_LIFE * 2
+	_main._next_heal_at = _main.COINS_PER_LIFE
+	var hits_before: int = _main.people_hit
+	_main._grant_owed_lives()
+	print("[ledger] people_hit=%d morality=%d lives=%d/%d" % [
+		_main.people_hit, _main.morality, _main.lives, _main.START_LIVES])
+	_check(_main.people_hit == hits_before, "healing does not erase the body count")
+	_check(_main.morality == 0, "healing does not buy conscience back")
+	_check(not _main.is_game_over, "an empty conscience does not end the run")
+	_check(_main.people_hit > 0, "the body count recorded the run's hits")
+	_check(_main.START_LIVES - _main.lives != _main.people_hit,
+		"body count is not merely lives lost")

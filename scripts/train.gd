@@ -161,16 +161,22 @@ func grant_invulnerability() -> void:
 
 func _on_area_entered(area: Area3D) -> void:
 	# Pickups are collected even during invulnerability: the mercy window exists
-	# to stop repeat damage, not to make the player miss coins.
+	# to stop repeat rock damage, not to make the player miss coins.
 	if area.is_in_group("coin"):
 		coin_collected.emit(area)
 		return
 	if area.is_in_group("pickup"):
 		pickup_collected.emit(area)
 		return
-	if invulnerable_for > 0.0:
-		return
-	var kind := "gantry" if area.is_in_group("gantry") else "victim"
+	# Every hit is reported, invulnerable or not. Whether mercy frames apply is a
+	# RULE, and the rules live in Main: they cover rocks (which cost health) and
+	# deliberately do not cover people (who cost conscience — a body under the
+	# train counts even one frame after a boulder).
+	var kind := "victim"
+	if area.is_in_group("gantry"):
+		kind = "gantry"
+	elif area.is_in_group("rock"):
+		kind = "rock"
 	hit_obstacle.emit(kind, area)
 
 ## Plain scalars only — the MCP bridge cannot serialize Vector2/Vector3.

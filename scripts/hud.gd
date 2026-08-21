@@ -61,10 +61,18 @@ func refresh(distance: float, lives: int, speed: float, coins: int, multiplier: 
 	_multiplier.text = "×%d" % multiplier
 	_set_pips(lives)
 
-## Damage is always 1 now thateach person carries their own hitbox, so the only
-## distinction left is where the body was: on the rails, or strung up overhead.
+## A rock gets NO wording: a heart going out says it already, and naming it adds
+## a line of text to the one moment the player needs to be reading the track.
+## People do get named, because nothing else on screen moves when they are hit —
+## the conscience they cost is kept off the HUD deliberately.
 func flash_hit(kind: String, lives: int) -> void:
-	_hit.text = "撞上吊着的人" if kind == "gantry" else "撞到人了"
+	_hit.text = ""
+	if kind == "gantry":
+		_hit.text = "撞上吊着的人"
+	elif kind != "rock":
+		_hit.text = "撞到人了"
+	# The red edge vignette still plays for a rock — that is damage feedback, not
+	# a prompt, and it is the only cue that reads without looking away.
 	_flash_left = HIT_FLASH_TIME
 	_set_pips(lives)
 

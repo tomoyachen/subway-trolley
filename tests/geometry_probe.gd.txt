@@ -218,6 +218,30 @@ func _physics_process(_d: float) -> void:
 			_check(_overlaps("gantry"), "train at y=0.4 HITS gantry")
 			_clear()
 			_train.position = Vector3(0, 0, 0)
+		32:
+			_place("res://scenes/rock.tscn", 0.0)
+		34:
+			_check(_overlaps("rock"), "grounded train HITS rock")
+			_clear()
+			# The rock is the only obstacle that costs a life, so it MUST be
+			# answerable by a jump as well as a lane change — otherwise a boulder
+			# in the lane you are committed to is unavoidable damage.
+			_train.position = Vector3(0, 0.95, 0)
+		36:
+			_place("res://scenes/rock.tscn", 0.0)
+		38:
+			_check(not _overlaps("rock"), "jumped train CLEARS rock")
+			_clear()
+			_train.lane = 2
+			_train.position = Vector3(3.0, 0, 0)
+		40:
+			_place("res://scenes/rock.tscn", 0.0)
+		42:
+			_check(not _overlaps("rock"), "adjacent lane CLEARS rock")
+			_clear()
+			_train.lane = 1
+			_train.position = Vector3(0, 0, 0)
+			_check_rock()
 			_arc()
 			_start()
 
@@ -310,6 +334,31 @@ func _check_facing() -> void:
 			tf.global_position.z, tb.global_position.z])
 		_check(tf.global_position.z > tb.global_position.z,
 			"trailing car faces the opposite way (cab at each end)")
+
+## The boulder, measured against the two things that make it fair: it must not
+## be taller than the person it shares a jump window with, and its hitbox must
+## not exceed what is drawn (or the train is stopped by air).
+func _check_rock() -> void:
+	var rock: Node3D = load("res://scenes/rock.tscn").instantiate()
+	add_child(rock)
+	var box: Vector3 = ((rock.get_node("Shape") as CollisionShape3D).shape as BoxShape3D).size
+	var top: float = rock.get_node("Shape").position.y + box.y * 0.5
+	var drawn: AABB = _bounds(rock.get_node("Body"))
+	print("[rock]   drawn y=%.3f..%.3f x-span=%.2f z-span=%.2f | hitbox %s top=%.3f" % [
+		drawn.position.y, drawn.end.y, drawn.size.x, drawn.size.z, box, top])
+	_check(box.x <= drawn.size.x + 0.01 and box.z <= drawn.size.z + 0.01,
+		"rock hitbox does not exceed the model (%.2f/%.2f vs %.2f/%.2f)" % [
+			box.x, box.z, drawn.size.x, drawn.size.z])
+	_check(top <= VICTIM_TOP + 0.02,
+		"rock is no taller than a person, so one jump window covers both (%.3f vs %.3f)" % [
+			top, VICTIM_TOP])
+	# Height is the axis a jump is judged on, so air ABOVE the rock is the
+	# expensive kind of slop: it stops a train that visibly cleared the boulder.
+	_check(top <= drawn.end.y + 0.005,
+		"no air above the rock (hitbox top %.3f vs drawn %.3f)" % [top, drawn.end.y])
+	_check(box.x < Track.LANE_X[1] - Track.LANE_X[0],
+		"rock hitbox cannot reach the next lane")
+	rock.free()
 
 func _arc() -> void:
 	var hull: Vector3 = ((_train.get_node("Area/Shape") as CollisionShape3D).shape as BoxShape3D).size
