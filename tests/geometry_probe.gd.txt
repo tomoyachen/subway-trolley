@@ -368,9 +368,8 @@ func _check_rock() -> void:
 			"%s: no air above it (hitbox top %.3f vs drawn %.3f)" % [name, top, drawn.end.y])
 		# The hitbox is turned with the model, so it must fit the model's own
 		# footprint rather than its axis-aligned bounds.
-		var model_scale: float = float(Rock.MODELS[index]["scale"])
-		_check(box.x <= float(Rock.MODELS[index]["wide"]) * model_scale + 0.001
-				and box.z <= float(Rock.MODELS[index]["deep"]) * model_scale + 0.001,
+		_check(box.x <= float(Rock.MODELS[index]["wide"]) * Rock.ROCK_SCALE + 0.001
+				and box.z <= float(Rock.MODELS[index]["deep"]) * Rock.ROCK_SCALE + 0.001,
 			"%s: hitbox inside the model footprint (%.2f/%.2f)" % [name, box.x, box.z])
 		_check(box.x < Track.LANE_X[1] - Track.LANE_X[0]
 				and box.z < Track.LANE_X[1] - Track.LANE_X[0],
@@ -382,10 +381,14 @@ func _check_rock() -> void:
 		_check(top < _jump_peak,
 			"%s: a jump can clear it (top %.3f vs apex %.3f)" % [name, top, _jump_peak])
 		# Clearing it at the apex is not the same as clearing it in practice. A
-		# taller rock is above the train's floor for less of the arc, so the
-		# window shrinks with height — and it shrinks FURTHER the longer the
-		# obstacle is along the track. Slack is smallest at BASE_SPEED, so that is
-		# what this measures, same as the row-length gradient below.
+		# taller rock is above the train's floor for less of the arc, so the window
+		# shrinks with height — and further with the obstacle's length along the
+		# track. Slack is smallest at BASE_SPEED (a slow train spends longer
+		# alongside), so that is what this measures.
+		#
+		# Same 7-frame bar as a one-person row. Six frames at 60Hz is not a
+		# window a player can hit, and the whole point of a rock being jumpable
+		# is that the jump is a real option rather than a theoretical one.
 		var hull: Vector3 = ((_train.get_node("Area/Shape") as CollisionShape3D).shape
 			as BoxShape3D).size
 		var window: float = _airborne_window(top)

@@ -23,21 +23,29 @@ extends Area3D
 ## Re-measure `top`/`wide`/`deep` when adding one — tests read these numbers.
 const MODELS: Array[Dictionary] = [
 	{"scene": preload("res://assets/kenney/nature/rock_largeD.glb"),
-		"top": 0.5183, "wide": 1.0688, "deep": 1.0303, "scale": 1.30},
+		"top": 0.5183, "wide": 1.0688, "deep": 1.0303},
 	{"scene": preload("res://assets/kenney/nature/rock_tallA.glb"),
-		"top": 0.9459, "wide": 0.9831, "deep": 0.6832, "scale": 1.05},
+		"top": 0.9459, "wide": 0.9831, "deep": 0.6832},
 ]
 
-## `scale` is set by the JUMP WINDOW, not by looks.
+## ONE uniform scale for the whole pack, chosen as the LARGEST value at which
+## every model still clears the 7-frame jump bar.
 ##
-## Height decides how much of the arc the train spends above an obstacle, so a
-## tall rock is a tighter input than a flat one even though both cost the same
-## life. rock_tallA at 1.30 stood 1.185 high and left 6.6 frames of slack at base
-## speed — under the 7-frame bar this project holds every jumpable obstacle to,
-## and a 6-frame window is not something a player can hit reliably at 60Hz. 1.05
-## brings it to 0.99 high and about 9 frames, while still reading as clearly the
-## taller of the two. The geometry probe measures this per model and fails below
-## the bar, so a new rock cannot be added at a scale that only looks right.
+## The binding model is rock_tallA. Height decides how much of the jump arc the
+## train spends above an obstacle, so the tall rock sets the limit for all of
+## them: at 1.30 it stands 1.185 high and leaves only 6.6 frames of slack at base
+## speed, which is not a window a player can hit at 60Hz. 1.18 puts it at 1.116
+## and back over the bar, while still being drawn to roughly 1.65x the flat
+## boulder's 0.612 — clearly the tall one, which is the point of it being in the
+## pool at all.
+##
+## Two rejected alternatives, recorded because the numbers matter:
+##   * 1.05 cleared the bar comfortably but came out NARROWER than the flat
+##     boulder, so the tall rock read as the smaller rock
+##   * scaling height and footprint separately fixed the look, but that is
+##     per-axis machinery to maintain for one model, and it buried the trade-off
+##     rather than resolving it
+const ROCK_SCALE: float = 1.18
 
 ## How far inside the drawn silhouette the hitbox sits, per side. An obstacle
 ## whose hitbox exceeds its visual stops the train on air, and at this size a few
@@ -80,8 +88,7 @@ func _ready() -> void:
 	var index: int = model_index if model_index >= 0 else randi() % MODELS.size()
 	var data: Dictionary = MODELS[index % MODELS.size()]
 	var model: Node3D = (data["scene"] as PackedScene).instantiate()
-	var scale_factor: float = float(data["scale"])
-	model.scale = Vector3.ONE * scale_factor
+	model.scale = Vector3.ONE * ROCK_SCALE
 	var turn: float = randf() * TAU
 	model.rotation.y = turn
 	var stone := StandardMaterial3D.new()
@@ -90,20 +97,20 @@ func _ready() -> void:
 	_body.add_child(model)
 	for mesh in model.find_children("*", "MeshInstance3D", true, false):
 		(mesh as MeshInstance3D).material_override = stone
-	_add_shape(data, scale_factor, turn)
+	_add_shape(data, turn)
 
 ## The hitbox is built per instance from the model's own measurements, and TURNED
 ## WITH IT. A box that stayed axis-aligned while the rock spun would be wider
 ## than the rock whenever the two disagreed — for the narrow models that is a
 ## third of a metre of air on each side.
-func _add_shape(data: Dictionary, scale_factor: float, turn: float) -> void:
-	var height: float = float(data["top"]) * scale_factor
+func _add_shape(data: Dictionary, turn: float) -> void:
+	var height: float = float(data["top"]) * ROCK_SCALE
 	var box := BoxShape3D.new()
 	box.size = Vector3(
-		maxf(float(data["wide"]) * scale_factor - HITBOX_INSET * 2.0, 0.1),
+		maxf(float(data["wide"]) * ROCK_SCALE - HITBOX_INSET * 2.0, 0.1),
 		# Spans the railhead to the drawn top. The buried skirt is left out.
 		maxf(height - HITBOX_INSET, 0.1),
-		maxf(float(data["deep"]) * scale_factor - HITBOX_INSET * 2.0, 0.1))
+		maxf(float(data["deep"]) * ROCK_SCALE - HITBOX_INSET * 2.0, 0.1))
 	var shape := CollisionShape3D.new()
 	shape.name = "Shape"
 	shape.shape = box
