@@ -26,7 +26,7 @@ const MODELS: Array[Dictionary] = [
 		"top": 0.5183, "wide": 1.0688, "deep": 1.0303, "scale": 1.18,
 		"jumpable": true, "damage": 1},
 	{"scene": preload("res://assets/kenney/nature/rock_tallA.glb"),
-		"top": 0.9459, "wide": 0.9831, "deep": 0.6832, "scale": 1.62,
+		"top": 0.9459, "wide": 0.9831, "deep": 0.6832, "scale": 2.00,
 		"jumpable": false, "damage": 2},
 ]
 
@@ -39,11 +39,14 @@ const MODELS: Array[Dictionary] = [
 ##   rock_largeD  1.18 -> drawn 0.61 high, about 10 frames of slack at base speed.
 ##                Comfortably clearable, so a boulder in the lane you are
 ##                committed to is never unavoidable damage.
-##   rock_tallA   1.62 -> drawn 1.53 high. Only a few frames of slack, i.e. a jump
-##                is technically possible and practically not: this one is meant
-##                to be gone around. It is the same obstacle grammar the gantry
-##                already uses — some things are answered by the lever, not the
-##                jump — and it is fair because a row never fills all three lanes.
+##   rock_tallA   2.00 -> drawn 1.89 high, which is the train's own roof height.
+##                At base speed the jump window is GONE, not merely tight: this
+##                one is answered by the lever, not the jump, which is the same
+##                grammar the gantry already uses. Fair because a row never fills
+##                all three lanes, so a clear lane always exists.
+##                Note it does become jumpable at high speed — the train spends
+##                less time alongside — so late in a run it turns back into a
+##                choice. That is a curve, not a bug.
 ##
 ## `jumpable` states which of the two a model is, so the geometry probe can hold
 ## each to the right bar instead of one bar that would have to be wrong for one of
