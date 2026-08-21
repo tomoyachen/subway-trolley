@@ -26,7 +26,7 @@ var _train: Node3D
 var _fails := 0
 var _case := 0
 var _frames := 0
-var _lives_at_start := 0.0
+var _lives_at_start := 0
 var _morality_at_start := 0
 var _saved_at_start := 0
 var _hits_at_start := 0
@@ -172,7 +172,7 @@ func _physics_process(_d: float) -> void:
 	# Case 8 has to cover START_LIVES boulders 22m apart, which is 110m+ of track.
 	if _frames < (900 if _case == 8 else 400):
 		return
-	var lost: float = _lives_at_start - _main.lives
+	var lost: int = _lives_at_start - _main.lives
 	var moral: int = _morality_at_start - _main.morality
 	var saved: int = _main.people_saved - _saved_at_start
 	var hit: int = _main.people_hit - _hits_at_start
@@ -187,7 +187,7 @@ func _physics_process(_d: float) -> void:
 			_check(lost == 0, "one person costs no life (lost %d)" % lost)
 			_check(moral == per, "one person costs one share of conscience (%d)" % moral)
 		2:
-			_check(lost == 1, "a rock costs 1 life (lost %d)" % lost)
+			_check(lost == _main.STRUCTURE_DAMAGE, "a rock costs 1 life (lost %d)" % lost)
 			_check(moral == 0, "a rock costs NO conscience (lost %d)" % moral)
 			_check(hit == 0, "a rock is not a person (people_hit %+d)" % hit)
 		3:
@@ -212,20 +212,20 @@ func _physics_process(_d: float) -> void:
 		7:
 			_check(saved == 0, "a rock that passes is not a person spared (got %d)" % saved)
 		8:
-			_check(_main.lives == 0.0, "boulders can end the run (lives %.1f)" % _main.lives)
+			_check(_main.lives == 0, "boulders can end the run (lives %d)" % _main.lives)
 			_check(_main.is_game_over, "and the run actually ended")
 		9:
-			_check(is_zero_approx(lost) and hit == 0,
-				"a gantry passed grounded and in lane is completely clear (lost %.1f, hit %d)" % [
+			_check(lost == 0 and hit == 0,
+				"a gantry passed grounded and in lane is completely clear (lost %d, hit %d)" % [
 					lost, hit])
 		10:
-			_check(is_zero_approx(lost), "the hanging person costs NO life (lost %.1f)" % lost)
+			_check(lost == 0, "the hanging person costs NO life (lost %d)" % lost)
 			_check(hit == 1, "the hanging person is counted (got %d)" % hit)
 			_check(moral == per, "and costs conscience (%d)" % moral)
 			_check(_frame_standing(), "the timber is still standing")
 		11:
-			_check(absf(lost - _main.POST_DAMAGE) < 0.001,
-				"a post costs %.1f life (lost %.1f)" % [_main.POST_DAMAGE, lost])
+			_check(lost == _main.STRUCTURE_DAMAGE,
+				"a post costs %d life (lost %d)" % [_main.STRUCTURE_DAMAGE, lost])
 			# The point of splitting the gantry: the post takes health AND the
 			# person it was holding, in one collision.
 			_check(hit == 1, "the person roped to it is counted too (got %d)" % hit)

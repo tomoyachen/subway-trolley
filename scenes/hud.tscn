@@ -136,145 +136,35 @@ theme_override_constants/h_separation = 3
 theme_override_constants/v_separation = 0
 columns = 5
 
-[node name="Pip1" type="Control" parent="Lives/Pips"]
-custom_minimum_size = Vector2(27, 34)
-mouse_filter = 2
-
-[node name="Lost" type="Label" parent="Lives/Pips/Pip1"]
-anchor_right = 1.0
-anchor_bottom = 1.0
-theme_override_colors/font_color = Color(0.3, 0.24, 0.26, 1)
-theme_override_font_sizes/font_size = 25
-text = "♥"
-vertical_alignment = 1
-mouse_filter = 2
-
-[node name="Clip" type="Control" parent="Lives/Pips/Pip1"]
-anchor_bottom = 1.0
-offset_right = 27.0
-clip_contents = true
-mouse_filter = 2
-
-[node name="Full" type="Label" parent="Lives/Pips/Pip1/Clip"]
-anchor_bottom = 1.0
-offset_right = 27.0
+[node name="Pip1" type="Label" parent="Lives/Pips"]
 theme_override_colors/font_color = Color(0.95, 0.28, 0.3, 1)
 theme_override_font_sizes/font_size = 25
 text = "♥"
 vertical_alignment = 1
-mouse_filter = 2
 
-[node name="Pip2" type="Control" parent="Lives/Pips"]
-custom_minimum_size = Vector2(27, 34)
-mouse_filter = 2
-
-[node name="Lost" type="Label" parent="Lives/Pips/Pip2"]
-anchor_right = 1.0
-anchor_bottom = 1.0
-theme_override_colors/font_color = Color(0.3, 0.24, 0.26, 1)
-theme_override_font_sizes/font_size = 25
-text = "♥"
-vertical_alignment = 1
-mouse_filter = 2
-
-[node name="Clip" type="Control" parent="Lives/Pips/Pip2"]
-anchor_bottom = 1.0
-offset_right = 27.0
-clip_contents = true
-mouse_filter = 2
-
-[node name="Full" type="Label" parent="Lives/Pips/Pip2/Clip"]
-anchor_bottom = 1.0
-offset_right = 27.0
+[node name="Pip2" type="Label" parent="Lives/Pips"]
 theme_override_colors/font_color = Color(0.95, 0.28, 0.3, 1)
 theme_override_font_sizes/font_size = 25
 text = "♥"
 vertical_alignment = 1
-mouse_filter = 2
 
-[node name="Pip3" type="Control" parent="Lives/Pips"]
-custom_minimum_size = Vector2(27, 34)
-mouse_filter = 2
-
-[node name="Lost" type="Label" parent="Lives/Pips/Pip3"]
-anchor_right = 1.0
-anchor_bottom = 1.0
-theme_override_colors/font_color = Color(0.3, 0.24, 0.26, 1)
-theme_override_font_sizes/font_size = 25
-text = "♥"
-vertical_alignment = 1
-mouse_filter = 2
-
-[node name="Clip" type="Control" parent="Lives/Pips/Pip3"]
-anchor_bottom = 1.0
-offset_right = 27.0
-clip_contents = true
-mouse_filter = 2
-
-[node name="Full" type="Label" parent="Lives/Pips/Pip3/Clip"]
-anchor_bottom = 1.0
-offset_right = 27.0
+[node name="Pip3" type="Label" parent="Lives/Pips"]
 theme_override_colors/font_color = Color(0.95, 0.28, 0.3, 1)
 theme_override_font_sizes/font_size = 25
 text = "♥"
 vertical_alignment = 1
-mouse_filter = 2
 
-[node name="Pip4" type="Control" parent="Lives/Pips"]
-custom_minimum_size = Vector2(27, 34)
-mouse_filter = 2
-
-[node name="Lost" type="Label" parent="Lives/Pips/Pip4"]
-anchor_right = 1.0
-anchor_bottom = 1.0
-theme_override_colors/font_color = Color(0.3, 0.24, 0.26, 1)
-theme_override_font_sizes/font_size = 25
-text = "♥"
-vertical_alignment = 1
-mouse_filter = 2
-
-[node name="Clip" type="Control" parent="Lives/Pips/Pip4"]
-anchor_bottom = 1.0
-offset_right = 27.0
-clip_contents = true
-mouse_filter = 2
-
-[node name="Full" type="Label" parent="Lives/Pips/Pip4/Clip"]
-anchor_bottom = 1.0
-offset_right = 27.0
+[node name="Pip4" type="Label" parent="Lives/Pips"]
 theme_override_colors/font_color = Color(0.95, 0.28, 0.3, 1)
 theme_override_font_sizes/font_size = 25
 text = "♥"
 vertical_alignment = 1
-mouse_filter = 2
 
-[node name="Pip5" type="Control" parent="Lives/Pips"]
-custom_minimum_size = Vector2(27, 34)
-mouse_filter = 2
-
-[node name="Lost" type="Label" parent="Lives/Pips/Pip5"]
-anchor_right = 1.0
-anchor_bottom = 1.0
-theme_override_colors/font_color = Color(0.3, 0.24, 0.26, 1)
-theme_override_font_sizes/font_size = 25
-text = "♥"
-vertical_alignment = 1
-mouse_filter = 2
-
-[node name="Clip" type="Control" parent="Lives/Pips/Pip5"]
-anchor_bottom = 1.0
-offset_right = 27.0
-clip_contents = true
-mouse_filter = 2
-
-[node name="Full" type="Label" parent="Lives/Pips/Pip5/Clip"]
-anchor_bottom = 1.0
-offset_right = 27.0
+[node name="Pip5" type="Label" parent="Lives/Pips"]
 theme_override_colors/font_color = Color(0.95, 0.28, 0.3, 1)
 theme_override_font_sizes/font_size = 25
 text = "♥"
 vertical_alignment = 1
-mouse_filter = 2
 
 [node name="Operator" type="SubViewportContainer" parent="."]
 anchor_top = 1.0

@@ -1,3 +1,4 @@
+class_name Rock
 extends Area3D
 
 ## A boulder on the rails. The one obstacle that costs the train HP.
@@ -7,22 +8,47 @@ extends Area3D
 ## never "avoid the row or die", it is "you can survive either way, choose who
 ## goes under the wheels".
 
-## Which rock from Kenney's Nature Kit. Swappable: every model in that pack sits
-## on its own base at local y = 0, so any of them drops in here. rock_largeD
-## reads clearest at gameplay distance — the tall ones look like standing stones
-## and the small ones are easy to miss.
-const MODEL := preload("res://assets/kenney/nature/rock_largeD.glb")
+## The rock pool. Every entry costs the same single life — that is the only thing
+## deliberately NOT distinguished. Each one keeps its own real size and therefore
+## its own hitbox, so a tall rock is genuinely a taller obstacle to clear.
+##
+## Sizes are MEASURED IN-ENGINE at scale 1, not read from the glTF header, which
+## disagrees: these models carry a 0.05 skirt below their own origin, so a rock
+## placed at y=0 sits slightly sunk into the ballast — which is what makes it look
+## bedded in rather than dropped on. `top` is the drawn height ABOVE y=0, and it
+## is what the hitbox height is built from; the buried skirt must not be included
+## or every rock would collide below the railhead.
+##
+## Any model from the pack can be added: 30 rocks, all built on their own base.
+## Re-measure `top`/`wide`/`deep` when adding one — tests read these numbers.
+const MODELS: Array[Dictionary] = [
+	{"scene": preload("res://assets/kenney/nature/rock_largeD.glb"),
+		"top": 0.5183, "wide": 1.0688, "deep": 1.0303, "scale": 1.30},
+	{"scene": preload("res://assets/kenney/nature/rock_tallA.glb"),
+		"top": 0.9459, "wide": 0.9831, "deep": 0.6832, "scale": 1.05},
+]
+
+## `scale` is set by the JUMP WINDOW, not by looks.
+##
+## Height decides how much of the arc the train spends above an obstacle, so a
+## tall rock is a tighter input than a flat one even though both cost the same
+## life. rock_tallA at 1.30 stood 1.185 high and left 6.6 frames of slack at base
+## speed — under the 7-frame bar this project holds every jumpable obstacle to,
+## and a 6-frame window is not something a player can hit reliably at 60Hz. 1.05
+## brings it to 0.99 high and about 9 frames, while still reading as clearly the
+## taller of the two. The geometry probe measures this per model and fails below
+## the bar, so a new rock cannot be added at a scale that only looks right.
+
+## How far inside the drawn silhouette the hitbox sits, per side. An obstacle
+## whose hitbox exceeds its visual stops the train on air, and at this size a few
+## centimetres of forgiveness is invisible.
+const HITBOX_INSET: float = 0.045
 
 ## The Nature Kit models are untextured and ship with a 'dirt' surface (sandy
 ## orange) and a 'grass' surface (mint green) — a grass-topped boulder, which on
 ## railway ballast reads as scenery rather than an obstacle. All surfaces share
 ## one vertex cloud, so a single material_override recolours the lot.
 const STONE_COLOR := Color(0.46, 0.47, 0.5)
-
-## Chosen so the boulder is about as tall as a person lying across the rails
-## (0.738 against 0.725). Height is what a jump has to clear, so matching the two
-## keeps one timing window for every ground obstacle instead of two.
-const ROCK_SCALE: float = 1.3
 
 ## Cosmetic launch, in the same relative-to-scroll terms as victim.gd: the world
 ## moves toward a stationary train, so own.z must beat the scroll to read as
@@ -35,6 +61,10 @@ const SPIN_SPEED: float = 6.0
 const FALL: float = 26.0
 const STRUCK_LIFETIME: float = 1.6
 
+## Which model to build. -1 picks one at random, which is what gameplay does;
+## tests pin it so every entry in the pool can be measured.
+@export var model_index: int = -1
+
 var struck: bool = false
 
 var _velocity: Vector3 = Vector3.ZERO
@@ -44,17 +74,42 @@ var _struck_for: float = 0.0
 @onready var _body: Node3D = $Body
 
 func _ready() -> void:
-	var model: Node3D = MODEL.instantiate()
-	model.scale = Vector3.ONE * ROCK_SCALE
-	# Cosmetic, so the global RNG is correct: drawing from Main's seeded layout
-	# RNG here would make rng_seed stop reproducing a run.
-	model.rotation.y = randf() * TAU
+	# Cosmetic, so the global RNG is correct here: which rock appears and how it
+	# is turned affect nothing, and drawing from Main's seeded layout RNG would
+	# make rng_seed stop reproducing a run.
+	var index: int = model_index if model_index >= 0 else randi() % MODELS.size()
+	var data: Dictionary = MODELS[index % MODELS.size()]
+	var model: Node3D = (data["scene"] as PackedScene).instantiate()
+	var scale_factor: float = float(data["scale"])
+	model.scale = Vector3.ONE * scale_factor
+	var turn: float = randf() * TAU
+	model.rotation.y = turn
 	var stone := StandardMaterial3D.new()
 	stone.albedo_color = STONE_COLOR
 	stone.roughness = 0.9
 	_body.add_child(model)
 	for mesh in model.find_children("*", "MeshInstance3D", true, false):
 		(mesh as MeshInstance3D).material_override = stone
+	_add_shape(data, scale_factor, turn)
+
+## The hitbox is built per instance from the model's own measurements, and TURNED
+## WITH IT. A box that stayed axis-aligned while the rock spun would be wider
+## than the rock whenever the two disagreed — for the narrow models that is a
+## third of a metre of air on each side.
+func _add_shape(data: Dictionary, scale_factor: float, turn: float) -> void:
+	var height: float = float(data["top"]) * scale_factor
+	var box := BoxShape3D.new()
+	box.size = Vector3(
+		maxf(float(data["wide"]) * scale_factor - HITBOX_INSET * 2.0, 0.1),
+		# Spans the railhead to the drawn top. The buried skirt is left out.
+		maxf(height - HITBOX_INSET, 0.1),
+		maxf(float(data["deep"]) * scale_factor - HITBOX_INSET * 2.0, 0.1))
+	var shape := CollisionShape3D.new()
+	shape.name = "Shape"
+	shape.shape = box
+	shape.position = Vector3(0.0, box.size.y * 0.5, 0.0)
+	shape.rotation.y = turn
+	add_child(shape)
 
 ## Called by Main once the hit has been counted. Cosmetic only; the area stops
 ## being monitorable so a tumbling rock cannot register a second hit.

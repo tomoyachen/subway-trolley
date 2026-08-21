@@ -22,6 +22,9 @@ var _surviving := false
 var _survive_frames := 0
 var _hits := 0
 var _peak := 0
+## Measured jump apex, filled in by _arc(). Shared rather than recomputed so the
+## rock check cannot be more optimistic than the number the jump test reports.
+var _jump_peak := 0.0
 var _measured: Array[Node3D] = []
 
 const SURVIVE_FRAMES := 1500
@@ -249,8 +252,8 @@ func _physics_process(_d: float) -> void:
 			_clear()
 			_train.lane = 1
 			_train.position = Vector3(0, 0, 0)
-			_check_rock()
 			_arc()
+			_check_rock()
 			_start()
 
 ## The rails are decoration, but misaligned decoration reads as a bug: the
@@ -343,30 +346,76 @@ func _check_facing() -> void:
 		_check(tf.global_position.z > tb.global_position.z,
 			"trailing car faces the opposite way (cab at each end)")
 
-## The boulder, measured against the two things that make it fair: it must not
-## be taller than the person it shares a jump window with, and its hitbox must
-## not exceed what is drawn (or the train is stopped by air).
+## EVERY model in the rock pool, not whichever one the scene happened to pick.
+## They cost the same life but keep their own real sizes, so each one needs its
+## own check — a random pick would measure one and call the pool covered.
 func _check_rock() -> void:
-	var rock: Node3D = load("res://scenes/rock.tscn").instantiate()
-	add_child(rock)
-	var box: Vector3 = ((rock.get_node("Shape") as CollisionShape3D).shape as BoxShape3D).size
-	var top: float = rock.get_node("Shape").position.y + box.y * 0.5
-	var drawn: AABB = _bounds(rock.get_node("Body"))
-	print("[rock]   drawn y=%.3f..%.3f x-span=%.2f z-span=%.2f | hitbox %s top=%.3f" % [
-		drawn.position.y, drawn.end.y, drawn.size.x, drawn.size.z, box, top])
-	_check(box.x <= drawn.size.x + 0.01 and box.z <= drawn.size.z + 0.01,
-		"rock hitbox does not exceed the model (%.2f/%.2f vs %.2f/%.2f)" % [
-			box.x, box.z, drawn.size.x, drawn.size.z])
-	_check(top <= VICTIM_TOP + 0.02,
-		"rock is no taller than a person, so one jump window covers both (%.3f vs %.3f)" % [
-			top, VICTIM_TOP])
-	# Height is the axis a jump is judged on, so air ABOVE the rock is the
-	# expensive kind of slop: it stops a train that visibly cleared the boulder.
-	_check(top <= drawn.end.y + 0.005,
-		"no air above the rock (hitbox top %.3f vs drawn %.3f)" % [top, drawn.end.y])
-	_check(box.x < Track.LANE_X[1] - Track.LANE_X[0],
-		"rock hitbox cannot reach the next lane")
-	rock.free()
+	for index in Rock.MODELS.size():
+		var rock: Node3D = load("res://scenes/rock.tscn").instantiate()
+		rock.model_index = index
+		add_child(rock)
+		var box: Vector3 = ((rock.get_node("Shape") as CollisionShape3D).shape as BoxShape3D).size
+		var top: float = rock.get_node("Shape").position.y + box.y * 0.5
+		var drawn: AABB = _bounds(rock.get_node("Body"))
+		var name: String = str(Rock.MODELS[index]["scene"].resource_path).get_file()
+		print("[rock%d]  %-18s drawn y=%.3f..%.3f w=%.2f d=%.2f | hitbox top=%.3f w=%.2f d=%.2f" % [
+			index, name, drawn.position.y, drawn.end.y, drawn.size.x, drawn.size.z,
+			top, box.x, box.z])
+		# Air ABOVE a rock is the expensive kind of slop: it stops a train that
+		# visibly cleared the boulder. This is the assertion that makes a
+		# per-model hitbox worth the trouble.
+		_check(top <= drawn.end.y + 0.01,
+			"%s: no air above it (hitbox top %.3f vs drawn %.3f)" % [name, top, drawn.end.y])
+		# The hitbox is turned with the model, so it must fit the model's own
+		# footprint rather than its axis-aligned bounds.
+		var model_scale: float = float(Rock.MODELS[index]["scale"])
+		_check(box.x <= float(Rock.MODELS[index]["wide"]) * model_scale + 0.001
+				and box.z <= float(Rock.MODELS[index]["deep"]) * model_scale + 0.001,
+			"%s: hitbox inside the model footprint (%.2f/%.2f)" % [name, box.x, box.z])
+		_check(box.x < Track.LANE_X[1] - Track.LANE_X[0]
+				and box.z < Track.LANE_X[1] - Track.LANE_X[0],
+			"%s: hitbox cannot reach the next lane" % name)
+		# Every rock must be answerable by a jump as well as a lane change, or a
+		# boulder in the lane you are committed to is unavoidable damage. The apex
+		# puts the train's floor at 3.47, so the margin is enormous — what this
+		# guards against is a future model tall enough to be un-jumpable.
+		_check(top < _jump_peak,
+			"%s: a jump can clear it (top %.3f vs apex %.3f)" % [name, top, _jump_peak])
+		# Clearing it at the apex is not the same as clearing it in practice. A
+		# taller rock is above the train's floor for less of the arc, so the
+		# window shrinks with height — and it shrinks FURTHER the longer the
+		# obstacle is along the track. Slack is smallest at BASE_SPEED, so that is
+		# what this measures, same as the row-length gradient below.
+		var hull: Vector3 = ((_train.get_node("Area/Shape") as CollisionShape3D).shape
+			as BoxShape3D).size
+		var window: float = _airborne_window(top)
+		var overlap: float = (hull.z + box.z) / _main.BASE_SPEED
+		var slack: float = window - overlap
+		print("         above it %.3fs, overlapping %.3fs -> slack %.3fs (%.1f frames)" % [
+			window, overlap, slack, slack * 60.0])
+		_check(slack > 7.0 / 60.0,
+			"%s: jumpable with real timing (%.1f frames of slack)" % [name, slack * 60.0])
+		rock.free()
+
+## Seconds the train spends with its floor above `height` during one jump.
+## Simulated on a throwaway train rather than derived, so it uses the real
+## gravity, the real jump velocity and the real 60Hz discretisation. Stepping
+## _physics_process by hand is only safe because this is pure kinematics — no
+## queue_free, no area overlaps.
+func _airborne_window(height: float) -> float:
+	var p: Node3D = load("res://scenes/train.tscn").instantiate()
+	add_child(p)
+	p.vertical_velocity = p.JUMP_VELOCITY
+	p.is_airborne = true
+	var frames := 0
+	var above := 0
+	while p.is_airborne and frames < 400:
+		p._physics_process(1.0 / 60.0)
+		frames += 1
+		if p.position.y > height:
+			above += 1
+	p.free()
+	return float(above) / 60.0
 
 func _arc() -> void:
 	var hull: Vector3 = ((_train.get_node("Area/Shape") as CollisionShape3D).shape as BoxShape3D).size
@@ -389,6 +438,7 @@ func _arc() -> void:
 			above += 1
 		frames += 1
 	var clearance: float = above / 60.0
+	_jump_peak = peak
 	print("[jump] peak=%.2f airtime=%.2fs clearance=%.3fs (hitbox top %.2f)" % [
 		peak, frames / 60.0, clearance, vtop])
 	_check(peak > vtop, "jump peak clears a body")

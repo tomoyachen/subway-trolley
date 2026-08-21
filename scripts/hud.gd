@@ -4,6 +4,7 @@ const HIT_FLASH_TIME: float = 0.55
 ## Longer than the hit flash: a refilled heart is easy to miss, and unlike a
 ## hit there is no shake or sound cue pointing at it.
 const HEAL_FLASH_TIME: float = 1.1
+const PIP_LOST_COLOR := Color(0.3, 0.24, 0.26, 1.0)
 ## Peak alpha of the edge vignette. It can run high because the centre of the
 ## gradient is fully transparent — the play area never gets covered.
 const VIGNETTE_PEAK: float = 0.7
@@ -14,7 +15,6 @@ const VIGNETTE_PEAK: float = 0.7
 @onready var _multiplier: Label = $Stats/Multiplier
 ## Typed as the base Container: the hearts moved from an HBox to a 5-column
 ## Grid for ten lives, and a concrete type here silently breaks the whole HUD.
-## The children are Controls, not Labels — see _set_pips.
 @onready var _pips: Container = $Lives/Pips
 @onready var _hit: Label = $HitLabel
 @onready var _heal: Label = $HealLabel
@@ -51,7 +51,7 @@ func _process(delta: float) -> void:
 	# whole flash.
 	_vignette.modulate.a = t * t * VIGNETTE_PEAK
 
-func refresh(distance: float, lives: float, speed: float, coins: int, multiplier: int) -> void:
+func refresh(distance: float, lives: int, speed: float, coins: int, multiplier: int) -> void:
 	_distance.text = str(int(distance))
 	_speed.text = "%.0f km/h" % (speed * 3.6)
 	_coins.text = "金币 %d" % coins
@@ -65,7 +65,7 @@ func refresh(distance: float, lives: float, speed: float, coins: int, multiplier
 ## a line of text to the one moment the player needs to be reading the track.
 ## People do get named, because nothing else on screen moves when they are hit —
 ## the conscience they cost is kept off the HUD deliberately.
-func flash_hit(kind: String, lives: float) -> void:
+func flash_hit(kind: String, lives: int) -> void:
 	_hit.text = ""
 	if kind == "post":
 		# Worth naming: half a heart AND a death, from one collision the player
@@ -129,12 +129,7 @@ func show_exit_prompt() -> void:
 func hide_exit_prompt() -> void:
 	_exit_prompt.visible = false
 
-## Draws a fractional life bar. Each pip is a dark heart with a bright one
-## clipped over it, so the fill can be any fraction — a gantry post costs half a
-## heart, and there is no glyph for that.
-func _set_pips(lives: float) -> void:
+func _set_pips(lives: int) -> void:
 	for i in _pips.get_child_count():
 		var pip := _pips.get_child(i) as Control
-		var fill: float = clampf(lives - float(i), 0.0, 1.0)
-		var clip := pip.get_node("Clip") as Control
-		clip.size.x = pip.size.x * fill
+		pip.modulate = Color.WHITE if i < lives else PIP_LOST_COLOR
