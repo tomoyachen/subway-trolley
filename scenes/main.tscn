@@ -1,23 +1,23 @@
-[gd_scene load_steps=24 format=3]
+[gd_scene format=3 uid="uid://b0yebbjipe2qx"]
 
-[ext_resource type="Script" path="res://scripts/main.gd" id="1_main"]
+[ext_resource type="Script" uid="uid://dvs60psr1ifwl" path="res://scripts/main.gd" id="1_main"]
 [ext_resource type="PackedScene" path="res://scenes/train.tscn" id="3_train"]
 [ext_resource type="PackedScene" path="res://scenes/victim.tscn" id="4_victim"]
 [ext_resource type="PackedScene" path="res://scenes/gantry.tscn" id="5_gantry"]
 [ext_resource type="PackedScene" path="res://scenes/hud.tscn" id="6_hud"]
 [ext_resource type="PackedScene" path="res://scenes/coin.tscn" id="7_coin"]
+[ext_resource type="Script" uid="uid://c45vkvcxfr3ew" path="res://scripts/touch_input.gd" id="8_touch"]
+[ext_resource type="Script" uid="uid://s74quc3ayo24" path="res://scripts/pause_gate.gd" id="9_pause"]
+[ext_resource type="Script" uid="uid://dkftxptol5q01" path="res://scripts/audio.gd" id="10_audio"]
+[ext_resource type="AudioStream" uid="uid://b4b8p8sfy73l1" path="res://assets/audio/bgm_bed.ogg" id="11_bgm"]
+[ext_resource type="AudioStream" uid="uid://b6iwxant3j1ky" path="res://assets/audio/train_rolling.ogg" id="12_roll"]
+[ext_resource type="AudioStream" uid="uid://bqgkt7qd8q0p0" path="res://assets/audio/hit_body.ogg" id="13_hitbody"]
+[ext_resource type="AudioStream" uid="uid://cki235calmqfk" path="res://assets/audio/hit_gantry.ogg" id="14_hitgantry"]
+[ext_resource type="AudioStream" uid="uid://cm77cqowtst6p" path="res://assets/audio/coin.ogg" id="15_coin"]
+[ext_resource type="PackedScene" path="res://scenes/rail_transition.tscn" id="16_rail"]
 [ext_resource type="PackedScene" path="res://scenes/magnet.tscn" id="17_magnet"]
 [ext_resource type="PackedScene" path="res://scenes/rock.tscn" id="18_rock"]
-[ext_resource type="Script" path="res://scripts/touch_input.gd" id="8_touch"]
-[ext_resource type="Script" path="res://scripts/pause_gate.gd" id="9_pause"]
-[ext_resource type="PackedScene" path="res://scenes/rail_transition.tscn" id="16_rail"]
-[ext_resource type="Script" path="res://scripts/audio.gd" id="10_audio"]
-[ext_resource type="Script" path="res://scripts/weather.gd" id="19_weather"]
-[ext_resource type="AudioStream" path="res://assets/audio/bgm_bed.ogg" id="11_bgm"]
-[ext_resource type="AudioStream" path="res://assets/audio/train_rolling.ogg" id="12_roll"]
-[ext_resource type="AudioStream" path="res://assets/audio/hit_body.ogg" id="13_hitbody"]
-[ext_resource type="AudioStream" path="res://assets/audio/hit_gantry.ogg" id="14_hitgantry"]
-[ext_resource type="AudioStream" path="res://assets/audio/coin.ogg" id="15_coin"]
+[ext_resource type="Script" uid="uid://o3bs3jhtvqoi" path="res://scripts/weather.gd" id="19_weather"]
 
 [sub_resource type="ProceduralSkyMaterial" id="SkyMat_1"]
 sky_top_color = Color(0.28, 0.35, 0.5, 1)
@@ -51,119 +51,91 @@ albedo_color = Color(0.55, 0.56, 0.6, 1)
 metallic = 0.7
 roughness = 0.35
 
-[node name="Main" type="Node3D"]
+[node name="Main" type="Node3D" unique_id=1581572270]
 script = ExtResource("1_main")
 victim_scene = ExtResource("4_victim")
 gantry_scene = ExtResource("5_gantry")
 coin_scene = ExtResource("7_coin")
+rail_transition_scene = ExtResource("16_rail")
 magnet_scene = ExtResource("17_magnet")
 rock_scene = ExtResource("18_rock")
-rail_transition_scene = ExtResource("16_rail")
 
-[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+[node name="WorldEnvironment" type="WorldEnvironment" parent="." unique_id=1270938493]
 environment = SubResource("Env_1")
 
-[node name="Sun" type="DirectionalLight3D" parent="."]
+[node name="Sun" type="DirectionalLight3D" parent="." unique_id=545515870]
 transform = Transform3D(0.866, 0.3536, -0.3536, 0, 0.7071, 0.7071, 0.5, -0.6124, 0.6124, 0, 20, 0)
 light_energy = 1.1
 shadow_enabled = true
 
-;
-; PORTRAIT: keep_aspect = 0 (KEEP_WIDTH) is essential here. The default keeps
-; the VERTICAL fov, which on a 9:16 screen crops the horizontal view and cuts
-; the outer lanes off entirely. With KEEP_WIDTH, fov is the HORIZONTAL angle and
-; the tall screen simply shows more track ahead — which is what a portrait
-; runner wants anyway.
-;
-; FRAMING was measured with Camera3D.unproject_position at 720x1280 rather than
-; eyeballed. At this placement the train's rear end lands at 79.5% down the
-; screen and its roof centre at 58.3%, leaving the upper ~58% for reading the
-; track. The previous (0, 5, 9) / -22 put the rear at only 66%, which read as
-; the train sitting too far forward. Pushing further back is possible but
-; (0, 7.9, 8) / -18 puts the rear at 92% and clips the bottom edge.
-;
-; Height is also set by occlusion: the train's own roof hides the lane ahead,
-; and this places the blind zone about 7.4m out — already inside the distance a
-; player could react in, so it costs nothing.
-;
-; NOTE: these nine numbers are ROW vectors. Godot's Transform3D constructor
-; takes rows, so filling them as columns transposes the basis and silently aims
-; the camera UP instead of down.
-[node name="Camera3D" type="Camera3D" parent="."]
+[node name="Camera3D" type="Camera3D" parent="." unique_id=697161438]
 transform = Transform3D(1, 0, 0, 0, 0.9397, 0.342, 0, -0.342, 0.9397, 0, 6.6, 8.5)
-fov = 56.0
 keep_aspect = 0
 current = true
+fov = 56.0
 
-[node name="Ground" type="MeshInstance3D" parent="."]
+[node name="Ground" type="MeshInstance3D" parent="." unique_id=66638082]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.44, -190)
 mesh = SubResource("BoxMesh_ground")
 surface_material_override/0 = SubResource("Mat_ground")
 
-[node name="RailL0" type="MeshInstance3D" parent="."]
+[node name="RailL0" type="MeshInstance3D" parent="." unique_id=1834832284]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3.425, -0.08, -190)
 mesh = SubResource("BoxMesh_rail")
 surface_material_override/0 = SubResource("Mat_rail")
 
-[node name="RailL1" type="MeshInstance3D" parent="."]
+[node name="RailL1" type="MeshInstance3D" parent="." unique_id=705179239]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.575, -0.08, -190)
 mesh = SubResource("BoxMesh_rail")
 surface_material_override/0 = SubResource("Mat_rail")
 
-[node name="RailC0" type="MeshInstance3D" parent="."]
+[node name="RailC0" type="MeshInstance3D" parent="." unique_id=1290901554]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.425, -0.08, -190)
 mesh = SubResource("BoxMesh_rail")
 surface_material_override/0 = SubResource("Mat_rail")
 
-[node name="RailC1" type="MeshInstance3D" parent="."]
+[node name="RailC1" type="MeshInstance3D" parent="." unique_id=2007957681]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.425, -0.08, -190)
 mesh = SubResource("BoxMesh_rail")
 surface_material_override/0 = SubResource("Mat_rail")
 
-[node name="RailR0" type="MeshInstance3D" parent="."]
+[node name="RailR0" type="MeshInstance3D" parent="." unique_id=2036046608]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.575, -0.08, -190)
 mesh = SubResource("BoxMesh_rail")
 surface_material_override/0 = SubResource("Mat_rail")
 
-[node name="RailR1" type="MeshInstance3D" parent="."]
+[node name="RailR1" type="MeshInstance3D" parent="." unique_id=1456647101]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3.425, -0.08, -190)
 mesh = SubResource("BoxMesh_rail")
 surface_material_override/0 = SubResource("Mat_rail")
 
-; Drives the sky and the rain off the conscience ledger. A sibling of the Sun and
-; the WorldEnvironment it mutates, which is how it finds them.
-[node name="Weather" type="Node3D" parent="."]
+[node name="Weather" type="Node3D" parent="." unique_id=1410254]
 script = ExtResource("19_weather")
 
-[node name="TouchInput" type="Node" parent="."]
+[node name="TouchInput" type="Node" parent="." unique_id=52087267]
 script = ExtResource("8_touch")
 
-[node name="Obstacles" type="Node3D" parent="."]
+[node name="Obstacles" type="Node3D" parent="." unique_id=193113544]
 
-[node name="Train" parent="." instance=ExtResource("3_train")]
+[node name="Train" parent="." unique_id=1421785504 instance=ExtResource("3_train")]
 
-[node name="HUD" parent="." instance=ExtResource("6_hud")]
+[node name="HUD" parent="." unique_id=1598645189 instance=ExtResource("6_hud")]
 
-; process_mode = 3 is PROCESS_MODE_ALWAYS: this node has to keep reading input
-; while the tree is paused, which is exactly what Main must NOT do.
-; Audio keeps playing while the tree is paused so the exit prompt does not drop
-; into dead silence, which reads as a crash.
-[node name="Audio" type="Node" parent="."]
+[node name="Audio" type="Node" parent="." unique_id=142662047]
 process_mode = 3
 script = ExtResource("10_audio")
 hit_body = ExtResource("13_hitbody")
 hit_gantry = ExtResource("14_hitgantry")
 coin = ExtResource("15_coin")
 
-[node name="Bgm" type="AudioStreamPlayer" parent="Audio"]
+[node name="Bgm" type="AudioStreamPlayer" parent="Audio" unique_id=1434212936]
 stream = ExtResource("11_bgm")
 volume_db = -16.0
 
-[node name="Rolling" type="AudioStreamPlayer" parent="Audio"]
+[node name="Rolling" type="AudioStreamPlayer" parent="Audio" unique_id=1954565552]
 stream = ExtResource("12_roll")
 volume_db = -9.0
 
-[node name="PauseGate" type="Node" parent="."]
+[node name="PauseGate" type="Node" parent="." unique_id=574839438]
 process_mode = 3
 script = ExtResource("9_pause")
-hud_path = NodePath("../HUD")

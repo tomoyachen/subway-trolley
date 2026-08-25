@@ -11,7 +11,7 @@ extends Node3D
 
 ## Nothing at all happens inside this band. It has to be wide enough that ordinary
 ## play does not sit on the boundary flickering.
-const DEAD_ZONE: float = 100.0
+const DEAD_ZONE: float = 20.0
 ## Where the sky is fully sunny (or fully stormy). Between DEAD_ZONE and this the
 ## effect ramps smoothly.
 ##
@@ -20,7 +20,7 @@ const DEAD_ZONE: float = 100.0
 ## three and everyone in the others is spared for free. A train that never dodges
 ## at all still measures +81 after 2km. So the sunny half is reachable on a long
 ## run and the stormy half currently is not — see the note in README.
-const FULL_AT: float = 300.0
+const FULL_AT: float = 100.0
 
 ## How fast the sky may move, in mood units per second. Conscience can jump by
 ## three when a row goes under the train, and the weather answering instantly
