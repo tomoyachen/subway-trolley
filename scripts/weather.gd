@@ -28,25 +28,37 @@ const FULL_AT: float = 100.0
 const SLEW_PER_SEC: float = 0.22
 
 # --- what "fully sunny" and "fully stormy" mean, per channel -----------------
-const SUN_ENERGY := Vector3(0.40, 1.10, 1.85)
-const SKY_TOP_STORM := Color(0.13, 0.14, 0.17)
+##
+## Both ends are deliberately far from neutral. The first pass kept the sunny end
+## inside "a nicer blue sky" and the stormy end inside "a greyer blue sky", and the
+## result was legible only side by side — on its own, neither read as weather. The
+## sunny end is now a SUNSET (the hue moves, not just the brightness) and the
+## stormy end is genuinely dark.
+const SUN_ENERGY := Vector3(0.20, 1.10, 1.55)
+const SKY_TOP_STORM := Color(0.06, 0.065, 0.085)
 const SKY_TOP_NEUTRAL := Color(0.28, 0.35, 0.50)
-const SKY_TOP_SUNNY := Color(0.52, 0.66, 0.86)
-const SKY_HORIZON_STORM := Color(0.30, 0.31, 0.34)
+## A SUNSET GRADIENT: violet overhead against an orange horizon, rather than a
+## warmer version of the neutral blue. That is the hue change, and the two ends
+## have to disagree — a sky that is warm from top to bottom washes the whole frame
+## into one sepia tone and the train stops having a colour of its own (measured:
+## at (0.80, 0.48, 0.36) up top, every surface in the shot was the same orange).
+const SKY_TOP_SUNNY := Color(0.40, 0.36, 0.60)
+const SKY_HORIZON_STORM := Color(0.19, 0.20, 0.23)
 const SKY_HORIZON_NEUTRAL := Color(0.60, 0.62, 0.66)
 ## Strongly golden, and not just for looks: ambient light in this scene comes FROM
 ## THE SKY, so the sky's hue is what tints every surface the sun is not hitting
 ## directly. A saturated blue sunny sky measured colder on the track than the
 ## neutral one did — the blue ambient beat the warm directional light. Sampled
 ## rather than eyeballed; see the note in README.
-const SKY_HORIZON_SUNNY := Color(1.00, 0.80, 0.50)
-const SUN_COLOR_STORM := Color(0.60, 0.64, 0.72)
+const SKY_HORIZON_SUNNY := Color(1.00, 0.55, 0.26)
+const SUN_COLOR_STORM := Color(0.52, 0.57, 0.68)
 const SUN_COLOR_NEUTRAL := Color(1.00, 1.00, 1.00)
-const SUN_COLOR_SUNNY := Color(1.00, 0.90, 0.70)
-const FOG_DENSITY := Vector3(0.019, 0.0035, 0.0016)
-const FOG_COLOR_STORM := Color(0.34, 0.35, 0.38)
+const SUN_COLOR_SUNNY := Color(1.00, 0.70, 0.42)
+const FOG_DENSITY := Vector3(0.032, 0.0035, 0.0016)
+const FOG_COLOR_STORM := Color(0.17, 0.18, 0.21)
 const FOG_COLOR_NEUTRAL := Color(0.58, 0.62, 0.68)
-const FOG_COLOR_SUNNY := Color(0.80, 0.83, 0.86)
+const FOG_COLOR_SUNNY := Color(0.92, 0.60, 0.38)
+const FOG_SKY_AFFECT := Vector3(1.0, 1.0, 0.30)
 
 ## The sun is a BILLBOARD placed ahead of the train, not the procedural sky's own
 ## disc. Two reasons, both measured:
@@ -58,24 +70,40 @@ const FOG_COLOR_SUNNY := Color(0.80, 0.83, 0.86)
 ## Placed far enough out to sit behind every obstacle, near enough to stay inside
 ## the camera's range.
 const SUN_POSITION := Vector3(0.0, 24.0, -90.0)
-const SUN_SIZE: float = 15.0
-const SUN_CORE := Color(1.0, 0.96, 0.78)
+const SUN_SIZE: float = 21.0
+## Red, and it only stays red because the disc is ALPHA-BLENDED rather than
+## additive (see _build_sun). Added to a bright sunset sky, (1.0, 0.42, 0.20) came
+## out as a pale yellow-white blob: every channel clipped.
+const SUN_CORE := Color(1.0, 0.42, 0.20)
 
 ## Rain covers the visible track rather than the whole world: everything past the
 ## fog is invisible anyway.
-## Kept AHEAD of the camera (which sits at z = +8.5). The first version reached
-## z = +13, so drops spawned beside the lens and perspective blew them up into
-## white poles a metre wide on screen.
-const RAIN_BOX := Vector3(26.0, 2.0, 60.0)
-const RAIN_ORIGIN := Vector3(0.0, 15.0, -32.0)
-const RAIN_PARTICLES: int = 700
+##
+## The near edge is what matters, and it is a narrow target. The camera sits at
+## z = +8.5, y = 6.6, pitched 20 degrees down with an ~86-degree vertical field, so
+## the bottom edge of a portrait screen looks at ground around z = +5 and the
+## bottom THIRD of it covers z = +5 back to z = 0. A box that stopped at z = -2
+## therefore left the lower third of the screen permanently dry — which is exactly
+## what it did. It now reaches +6.
+## Not further, though: the first version reached z = +13, i.e. past the lens, and
+## perspective blew those drops up into white poles a metre wide on screen.
+##
+## Deliberately SMALLER than the visible world, not larger. The first version
+## covered 26x68m, and a fixed number of drops spread over that much ground is
+## thin everywhere; most of them were also far enough out to be lost in the fog.
+## Density is what reads as heavy rain, so the volume is now only the stretch
+## where a drop is actually legible — roughly a third of the footprint, at 40%
+## more drops.
+const RAIN_BOX := Vector3(16.0, 2.0, 34.0)
+const RAIN_ORIGIN := Vector3(0.0, 15.0, -11.0)
+const RAIN_PARTICLES: int = 1100
 const RAIN_FALL_SPEED: float = 34.0
 ## Light rain is faint and short-streaked, heavy rain is bright and long. Both are
 ## driven WITHOUT touching `amount`: CPUParticles3D has no amount_ratio (that is a
 ## GPU-particles property), and assigning `amount` reallocates the pool, which
 ## visibly restarts the whole system mid-transition.
 const RAIN_ALPHA_MAX: float = 0.5
-const RAIN_STREAK := Vector2(0.40, 1.00)
+const RAIN_STREAK := Vector2(0.45, 1.15)
 
 @export var main_path: NodePath = NodePath("..")
 
@@ -145,6 +173,11 @@ func _apply(mood: float) -> void:
 		_env.fog_density = _pick(FOG_DENSITY, mood)
 		_env.fog_light_color = _pick_color(
 			FOG_COLOR_STORM, FOG_COLOR_NEUTRAL, FOG_COLOR_SUNNY, mood)
+		# Fog tints the SKY too, at full strength by default — which flattened the
+		# whole sunset into one orange field and hid the sky's own gradient
+		# completely. Backed off as the sun comes out so the gradient survives; left
+		# at full in a storm, where a sky lost in murk is the point.
+		_env.fog_sky_affect = _pick(FOG_SKY_AFFECT, mood)
 
 	if _sun_disc != null:
 		# Grows as well as brightens: a faint small sun reads as "morning", a full
@@ -184,7 +217,11 @@ func _build_sun() -> void:
 	var mat := StandardMaterial3D.new()
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	# MIX, not ADD. Additive reads as light, which is what a sun ought to be, but
+	# the sunset sky behind it is already bright: adding a red disc to it clipped
+	# every channel and produced a white blob. Alpha blending puts the disc's own
+	# colour on screen, which is the only way it reads as a RED sun.
+	mat.blend_mode = BaseMaterial3D.BLEND_MODE_MIX
 	mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
 	mat.albedo_color = Color(SUN_CORE.r, SUN_CORE.g, SUN_CORE.b, 0.0)
 	# A quad with a flat colour is a literal white SQUARE in the sky. The disc
@@ -229,16 +266,21 @@ func _build_rain() -> void:
 	# Tall and narrow, so a falling quad reads as a streak.
 	# Thin. A drop only has to be a hairline to read as rain, and at 0.035 the
 	# near ones looked like scaffolding.
-	mesh.size = Vector2(0.02, 0.55)
+	mesh.size = Vector2(0.018, 0.60)
 	var mat := StandardMaterial3D.new()
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.albedo_color = Color(0.78, 0.84, 0.92, 0.5)
+	mat.albedo_color = Color(0.72, 0.78, 0.88, 0.5)
 	# Billboarded so the streaks face the camera from any angle, with y kept
 	# vertical — rain does not tumble.
 	mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
 	mat.billboard_keep_scale = true
 	mat.disable_receive_shadows = true
+	# Heavy rain comes with dense fog (0.032 against 0.0035 neutral), and a fogged
+	# drop is tinted toward the storm's own dark grey — which is to say erased. The
+	# rain was nearly invisible in a downpour until this was turned off: the harder
+	# it rained, the less rain you could see.
+	mat.disable_fog = true
 	mesh.material = mat
 	_rain_material = mat
 

@@ -13,8 +13,15 @@ const DESPAWN_Z: float = 14.0
 const PASSED_Z: float = 3.3
 const ROW_GAP_MIN: float = 18.0
 const ROW_GAP_MAX: float = 28.0
-const BASE_SPEED: float = 14.0
-const MAX_SPEED: float = 34.0
+## Written in m/s because everything else in the scene is, but chosen in the units
+## the HUD prints: 16.667 m/s is exactly 60 km/h and 50.0 is exactly 180.
+const BASE_SPEED: float = 16.6667
+const MAX_SPEED: float = 50.0
+## Linear in distance, so the top speed is reached at a fixed point on the track:
+##     speed = min(BASE_SPEED + distance * gain, MAX_SPEED)
+## At 0.004 that is (50 - 16.667) / 0.004 = 8333m. Past there the run stops
+## getting faster and only gets longer — which is why 20km did not feel any
+## quicker than 10km.
 const SPEED_GAIN_PER_METER: float = 0.004
 ## Back to five after a spell at ten. Ten was set when a hit was the only thing
 ## that could ever move the number; with coins buying lives back at
@@ -145,7 +152,10 @@ const PICKUP_CHANCE: float = 0.04
 ## regardless would waste almost every early one, since a run starts at full
 ## health and 100 coins takes a while — so reaching 100 unhurt would silently
 ## burn the reward. Unclaimed thresholds instead pay out the moment there is room.
-const COINS_PER_LIFE: int = 100
+##
+## 1000, not 100. At 100 the magnet alone paid for a life almost every time it
+## appeared, so health was effectively free and a rock stopped being a threat.
+const COINS_PER_LIFE: int = 1000
 ## Distance between people tied in the same row.
 const VICTIM_SPACING: float = 1.2
 const MAX_VICTIMS_PER_ROW: int = 3
