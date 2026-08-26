@@ -19,6 +19,8 @@ extends Node
 ##     only and leaves the timber standing
 ##   * conscience is exactly (spared - run down), so it can go negative, and no
 ##     value of it ends the run — power-ups are free and cannot touch it
+##   * the lamp is GATED on conscience instead: it does not appear on the track
+##     until the ledger is far enough underwater that the sky has gone bad
 ##   * the dash shield stops STRUCTURES only: it takes no damage and burns no
 ##     mercy frames, and it does nothing whatsoever for the people underneath
 ##   * people_saved counts people the train got PAST untouched: once each, never
@@ -366,3 +368,42 @@ func _report_ledger() -> void:
 	_main.people_hit = 5
 	_check(_main.morality() == -5, "conscience can go negative (%d)" % _main.morality())
 	_main.people_saved = saved_before
+	_report_lamp_gate()
+
+## The lamp is GATED on the ledger, not bought with it. Driven through
+## _pick_powerup rather than by reading the constant, because the thing that can
+## break is the redistribution: with the lamp locked its share has to go back to
+## the other two, and the obvious implementation (fall through to the last
+## branch) hands every lamp roll to the dash instead.
+func _report_lamp_gate() -> void:
+	var saved_before: int = _main.people_saved
+	var hits_before: int = _main.people_hit
+	var counts := {}
+	for state in ["clean", "underwater"]:
+		# Straddles the threshold by exactly one, so an off-by-one in the
+		# comparison shows up as a locked lamp rather than as a rarer one.
+		_main.people_saved = 0
+		_main.people_hit = (-_main.LAMP_MORALITY_THRESHOLD - 1) if state == "clean" \
+			else -_main.LAMP_MORALITY_THRESHOLD
+		var seen := {"magnet": 0, "dash": 0, "lamp": 0}
+		for i in 600:
+			var scene: PackedScene = _main._pick_powerup()
+			var node: Node = scene.instantiate()
+			for key in seen:
+				if node.is_in_group(key):
+					seen[key] += 1
+			node.free()
+		counts[state] = seen
+		print("[lamp gate] conscience=%d -> %s" % [_main.morality(), seen])
+	_main.people_saved = saved_before
+	_main.people_hit = hits_before
+	_check(counts["clean"]["lamp"] == 0,
+		"no lamp above the threshold (got %d)" % counts["clean"]["lamp"])
+	_check(counts["underwater"]["lamp"] > 0,
+		"the lamp appears at the threshold (got %d)" % counts["underwater"]["lamp"])
+	# The redistribution, which is the part with a plausible wrong answer. 0.35 of
+	# 0.80 is 0.44, so a locked lamp must leave the dash NEAR its share of the
+	# remaining two — not at 0.55, which is what falling through would give.
+	var clean_dash: float = float(counts["clean"]["dash"]) / 600.0
+	_check(absf(clean_dash - 0.4375) < 0.06,
+		"the lamp's share is split, not handed to the dash (dash %.3f)" % clean_dash)

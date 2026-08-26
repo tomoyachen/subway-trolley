@@ -148,20 +148,34 @@ const DASH_SPEED_MULTIPLIER: float = 2.0
 ## a run in heavy rain and thick fog, i.e. the run that can least afford to meet
 ## a boulder late. The lamp is the answer to that.
 ##
-## FREE, like everything else on the track. An earlier version charged 50
-## conscience for it, which made the item a decision — and made the storm half of
-## the weather reachable as a side effect. Both of those were interesting and
-## neither was asked for: a power-up here is a treat you drive over, not a
-## contract. The conscience ledger stays a pure record of what happened to
-## people.
+## FREE, like everything else on the track. An earlier version CHARGED 50
+## conscience for it, which was a misreading: the 50 is a CONDITION, not a price.
+## The ledger stays a pure record of what happened to people, and nothing you
+## drive over can move it.
 const LAMP_DURATION: float = 10.0
+
+## The lamp only appears on the track once conscience has fallen this far.
+##
+## The gate rather than a price, because the item is only worth anything in bad
+## weather and the weather is exactly what conscience drives. At -50, against a
+## dead zone of 20 and a full storm at 100, the sky is already visibly raining
+## and dimming — so the lamp shows up at the point where it starts to earn its
+## place, and never clutters a clear-sky run where it would be a no-op.
+##
+## Gating on the ledger rather than on the sky's own brightness on purpose: the
+## sky is a SLEWED reading of this same number (0.22/sec), so a brightness gate
+## would be the same condition with a few seconds of lag and a float comparison
+## against a value that is mid-transition. One integer, one threshold.
+const LAMP_MORALITY_THRESHOLD: int = -50
 
 ## Which power-up a spawn turns into. Weights, normalised — they do NOT change
 ## how OFTEN one appears, only which one it is; PICKUP_CHANCE owns the rate.
 ##
-## The magnet keeps the largest share because it is the uncomplicated treat, and
-## the lamp the smallest because it is the one whose value depends on the
-## weather — in clear skies it is close to a no-op.
+## The magnet keeps the largest share because it is the uncomplicated treat. The
+## lamp gets the smallest, and only while LAMP_MORALITY_THRESHOLD is met — above
+## that threshold its share is redistributed over the other two rather than
+## simply skipped, or the dash would silently absorb every lamp roll and run at
+## 55% for most of a run.
 const PICKUP_WEIGHT_MAGNET: float = 0.45
 const PICKUP_WEIGHT_DASH: float = 0.35
 ## Remainder is the lamp.
@@ -591,11 +605,20 @@ func _spawn_arch(lane: int, z: float) -> void:
 
 ## Draws from the LAYOUT rng, not the cosmetic one: which power-up is on the
 ## track is part of what a run is, so a fixed rng_seed has to reproduce it.
+## The roll is drawn UNCONDITIONALLY, before the gate is consulted. Skipping it
+## while the lamp is locked would make the rng stream depend on the ledger, and a
+## fixed rng_seed would stop reproducing a run the moment the player hit someone.
 func _pick_powerup() -> PackedScene:
 	var roll := _rng.randf()
-	if roll < PICKUP_WEIGHT_MAGNET:
+	var magnet_share := PICKUP_WEIGHT_MAGNET
+	var dash_share := PICKUP_WEIGHT_DASH
+	if morality() > LAMP_MORALITY_THRESHOLD:
+		var total: float = magnet_share + dash_share
+		magnet_share /= total
+		dash_share /= total
+	if roll < magnet_share:
 		return magnet_scene
-	if roll < PICKUP_WEIGHT_MAGNET + PICKUP_WEIGHT_DASH:
+	if roll < magnet_share + dash_share:
 		return dash_scene
 	return lamp_scene
 
