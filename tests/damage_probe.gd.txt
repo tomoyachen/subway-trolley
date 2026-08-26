@@ -17,8 +17,8 @@ extends Node
 ##   * a gantry is TWO obstacles: clipping a post costs half a life AND kills the
 ##     person roped to it, while jumping into the person alone costs conscience
 ##     only and leaves the timber standing
-##   * conscience is exactly (spared - run down - spent on lamps), so it can go
-##     negative, and no value of it ends the run
+##   * conscience is exactly (spared - run down), so it can go negative, and no
+##     value of it ends the run — power-ups are free and cannot touch it
 ##   * the dash shield stops STRUCTURES only: it takes no damage and burns no
 ##     mercy frames, and it does nothing whatsoever for the people underneath
 ##   * people_saved counts people the train got PAST untouched: once each, never
@@ -135,11 +135,10 @@ func _begin() -> void:
 	_train.lane = 1
 	_train.position = Vector3(Track.LANE_X[1], 0.0, 0.0)
 	_train.controls_enabled = false
-	# Power-ups outlast a case: the dash runs 4s and the lamp 12s, against roughly
-	# 6.7s of window. Left alone, case N's dash would still be shielding case N+1.
+	# Power-ups outlast a case: both run 10s against roughly 6.7s of window. Left
+	# alone, case N's dash would still be shielding case N+1.
 	_main.dash_left = 0.0
 	_main.lamp_left = 0.0
-	_main.conscience_spent = 0
 	_train.set_shield(false)
 	_train.set_lamp(false)
 	_lives_at_start = _main.lives
@@ -207,8 +206,9 @@ func _begin() -> void:
 			_train.set_shield(true)
 			_row(1, 3, -30.0)
 		15:
-			# Driving over a lamp. The only thing in the game that charges
-			# conscience for something other than a body.
+			# Driving over a lamp. Power-ups are FREE: this case exists to keep them
+			# that way, because the lamp briefly charged 50 conscience and the
+			# ledger has to stay a record of what happened to people.
 			_pickup("res://scenes/lamp.tscn", 1, -30.0)
 		11:
 			# Clipping a post. The gantry is offset by exactly its post spacing, so
@@ -316,13 +316,11 @@ func _physics_process(_d: float) -> void:
 			_check(hit == 3, "but all 3 bodies still count (got %d)" % hit)
 			_check(moral == 3, "and still cost conscience (%d)" % moral)
 		15:
-			_check(_main.conscience_spent == _main.LAMP_CONSCIENCE_COST,
-				"a lamp charges %d conscience (charged %d)" % [
-					_main.LAMP_CONSCIENCE_COST, _main.conscience_spent])
-			_check(moral == _main.LAMP_CONSCIENCE_COST,
-				"and it lands on the ledger (%d)" % moral)
-			_check(hit == 0, "without counting as a body (people_hit %+d)" % hit)
-			_check(lost == 0, "and without costing a life (lost %d)" % lost)
+			_check(moral == 0, "a lamp costs NO conscience (%d)" % moral)
+			_check(hit == 0, "and is not a body (people_hit %+d)" % hit)
+			_check(lost == 0, "and costs no life (lost %d)" % lost)
+			_check(_main.lamp_left > 0.0,
+				"the lamp is running (%.2fs left)" % _main.lamp_left)
 			_check(_train.get_node("Lamp").visible, "the headlight is actually on")
 	_case += 1
 	if _case > LAST_CASE:
@@ -350,14 +348,11 @@ func _report_ledger() -> void:
 	var hits_before: int = _main.people_hit
 	var moral_before: int = _main.morality()
 	_main._grant_owed_lives()
-	print("[ledger] saved=%d hit=%d spent=%d conscience=%d lives=%d/%d" % [
-		_main.people_saved, _main.people_hit, _main.conscience_spent,
-		_main.morality(), _main.lives, _main.START_LIVES])
-	# Three terms now, not two: the lamp is bought with conscience. It is still a
-	# pure function of counters — nothing accumulates into morality() itself.
-	_check(_main.morality()
-			== _main.people_saved - _main.people_hit - _main.conscience_spent,
-		"conscience is exactly spared minus run down minus spent")
+	print("[ledger] saved=%d hit=%d conscience=%d lives=%d/%d" % [
+		_main.people_saved, _main.people_hit, _main.morality(),
+		_main.lives, _main.START_LIVES])
+	_check(_main.morality() == _main.people_saved - _main.people_hit,
+		"conscience is exactly spared minus run down")
 	_check(_main.people_hit == hits_before, "healing does not erase the body count")
 	_check(_main.morality() == moral_before, "healing does not buy conscience back")
 	_check(not _main.is_game_over, "no amount of conscience ends the run")
@@ -367,18 +362,7 @@ func _report_ledger() -> void:
 	# Net harm has to be expressible, or "you saved nobody and killed twelve" and
 	# "you saved twelve and killed twelve" would score the same.
 	var saved_before: int = _main.people_saved
-	var spent_before: int = _main.conscience_spent
 	_main.people_saved = 0
 	_main.people_hit = 5
-	_main.conscience_spent = 0
 	_check(_main.morality() == -5, "conscience can go negative (%d)" % _main.morality())
-	# And a lamp alone can push it there, which is what makes the storm half of
-	# the weather reachable at all: conscience is structurally positive, so before
-	# the lamp existed a run essentially could not rain.
-	_main.people_saved = 10
-	_main.people_hit = 0
-	_main.conscience_spent = _main.LAMP_CONSCIENCE_COST
-	_check(_main.morality() == 10 - _main.LAMP_CONSCIENCE_COST,
-		"a lamp can put a blameless run underwater (%d)" % _main.morality())
 	_main.people_saved = saved_before
-	_main.conscience_spent = spent_before

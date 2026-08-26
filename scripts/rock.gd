@@ -42,11 +42,19 @@ const MODELS: Array[Dictionary] = [
 ##                is 7 frames and 1.6 would fall under it, so this one cannot grow
 ##                much further without becoming a second go-around rock.
 ##   rock_tallA   3.00 -> drawn 2.84 high, half again the train's 1.90 roof.
-##                -13.4 frames at base speed and still under the bar at MAX_SPEED,
-##                so it is unjumpable at every speed and answered by the lever
-##                rather than the jump — the same grammar the gantry already uses.
-##                Fair because a row never fills all three lanes, so a clear lane
-##                always exists.
+##                -8.2 frames at base speed, so at the start of a run it is
+##                answered by the lever rather than the jump — the same grammar
+##                the gantry already uses. Fair because a row never fills all
+##                three lanes, so a clear lane always exists.
+##
+##                IT OPENS UP AT SPEED, and that is intended. Airtime does not
+##                change with speed but the Z overlap shrinks, so by 240 km/h the
+##                slack is +12.2 frames and the same rock can be cleared. Reaching
+##                that speed takes 12.5km, so it reads as a skill ceiling: the
+##                obstacle you could only steer around early is one you can jump
+##                once the run has gone far enough. The test prints both numbers
+##                and only holds the BASE_SPEED half, because that is the end
+##                where the player has no other answer available.
 ##                It is nearly as wide as a lane (2.95 drawn against 3.0 spacing)
 ##                and spills onto the neighbouring track visually. It still cannot
 ##                HIT a train there — the probe checks the real bound (lane

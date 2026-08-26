@@ -125,9 +125,9 @@ const MAX_COIN_MULTIPLIER: int = 10
 
 ## POWER-UPS.
 ##
-## Three of them, and the rule they all obey: a power-up may buy SURVIVAL, never
-## ABSOLUTION. Health, speed and visibility are all for sale. The body count is
-## not, because it is the thing the run is judged by.
+## Three of them, all free to pick up, and the rule they all obey: a power-up may
+## grant SURVIVAL, never ABSOLUTION. Health, speed and visibility are on offer.
+## The body count is not, because it is the thing the run is judged by.
 ##
 ## Dash is the one that had to be designed around that. The obvious version —
 ## fly over everything, or plough through it for free — hollows out the premise:
@@ -136,31 +136,32 @@ const MAX_COIN_MULTIPLIER: int = 10
 ## train unstoppable and blind-fast: rocks and gantries burst apart against the
 ## shield at no cost in health, and every person under the wheels still counts,
 ## at DOUBLE the speed you can react at. It is a gamble, not an escape.
-const DASH_DURATION: float = 4.0
+const DASH_DURATION: float = 10.0
 ## Applied to the world scroll, so everything moves twice as fast — including the
 ## lane change, which covers a fixed length of TRACK rather than a fixed time and
 ## therefore completes in half the seconds. Reaction time halves with it.
 const DASH_SPEED_MULTIPLIER: float = 2.0
 
-## The lamp lights the track ahead, and it is the only item with a PRICE.
+## The lamp lights the track ahead.
 ##
 ## What it is for: weather is driven by conscience, and a run in real trouble is
 ## a run in heavy rain and thick fog, i.e. the run that can least afford to meet
-## a boulder late. The lamp is the answer to that — but it is paid for in the
-## very currency that caused the weather, so using it digs the hole deeper.
+## a boulder late. The lamp is the answer to that.
 ##
-## 50 against a dead zone of 20 and a full storm at 100: one lamp is most of the
-## way from clear skies to visible rain. That is the intended feel — you can see
-## the price on the sky.
-const LAMP_DURATION: float = 12.0
-const LAMP_CONSCIENCE_COST: int = 50
+## FREE, like everything else on the track. An earlier version charged 50
+## conscience for it, which made the item a decision — and made the storm half of
+## the weather reachable as a side effect. Both of those were interesting and
+## neither was asked for: a power-up here is a treat you drive over, not a
+## contract. The conscience ledger stays a pure record of what happened to
+## people.
+const LAMP_DURATION: float = 10.0
 
 ## Which power-up a spawn turns into. Weights, normalised — they do NOT change
 ## how OFTEN one appears, only which one it is; PICKUP_CHANCE owns the rate.
 ##
-## The magnet keeps the largest share because it is the uncomplicated treat. The
-## lamp is rarest: it is the only one that can make a run worse, and an item that
-## charges 50 conscience wants to be a decision, not a routine.
+## The magnet keeps the largest share because it is the uncomplicated treat, and
+## the lamp the smallest because it is the one whose value depends on the
+## weather — in clear skies it is close to a no-op.
 const PICKUP_WEIGHT_MAGNET: float = 0.45
 const PICKUP_WEIGHT_DASH: float = 0.35
 ## Remainder is the lamp.
@@ -250,17 +251,12 @@ var people_hit: int = 0
 ##
 ## Negative is meaningful — it means the run did net harm — so it is not clamped.
 ##
-## `conscience_spent` is the one term that is not about a person: the lamp is
-## bought with conscience. It is subtracted here rather than folded into
-## people_hit, because the officer's line counts BODIES and a lamp did not kill
-## anyone — it only says what you were willing to trade for a clear view.
+## Only people move this. Power-ups are free, so nothing else can.
 func morality() -> int:
-	return people_saved - people_hit - conscience_spent
+	return people_saved - people_hit
 ## People the train got past untouched. Counted as they cross PASSED_Z, so it
 ## only ever covers people the player actually had to answer for.
 var people_saved: int = 0
-## Conscience paid out for lamps. Never for anything a person did.
-var conscience_spent: int = 0
 var is_game_over: bool = false
 
 var _dist_to_next_row: float = 0.0
@@ -400,15 +396,7 @@ func _on_pickup_collected(pickup: Area3D) -> void:
 	elif pickup.is_in_group("lamp"):
 		lamp_left = LAMP_DURATION
 		_train.set_lamp(true)
-		# Charged ON PICKUP, in full, and not refunded. A per-second drain would
-		# let the player take a lamp and pay almost nothing by ignoring it, and
-		# the point of the item is that the decision has already cost something
-		# by the time you find out whether it helped.
-		conscience_spent += LAMP_CONSCIENCE_COST
-		# Named with its price. Conscience is kept off the HUD on purpose, but an
-		# item that silently charges 50 of it would be a trap rather than a
-		# trade — this is the one moment the number has to be visible.
-		label = "电灯  道德 -%d" % LAMP_CONSCIENCE_COST
+		label = "电灯"
 	else:
 		magnet_left = MAGNET_DURATION
 	_audio.play_coin(MAX_COIN_MULTIPLIER)
@@ -787,7 +775,6 @@ func _mcp_state() -> Dictionary:
 		"people_hit": people_hit,
 		"morality": morality(),
 		"people_saved": people_saved,
-		"conscience_spent": conscience_spent,
 		"magnet_left": snappedf(magnet_left, 0.01),
 		"dash_left": snappedf(dash_left, 0.01),
 		"lamp_left": snappedf(lamp_left, 0.01),
