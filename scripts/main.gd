@@ -14,12 +14,12 @@ const PASSED_Z: float = 3.3
 const ROW_GAP_MIN: float = 18.0
 const ROW_GAP_MAX: float = 28.0
 ## Written in m/s because everything else in the scene is, but chosen in the units
-## the HUD prints: 16.667 m/s is exactly 60 km/h and 50.0 is exactly 180.
+## the HUD prints: 16.667 m/s is exactly 60 km/h and 66.667 is exactly 240.
 const BASE_SPEED: float = 16.6667
-const MAX_SPEED: float = 50.0
+const MAX_SPEED: float = 66.6667
 ## Linear in distance, so the top speed is reached at a fixed point on the track:
 ##     speed = min(BASE_SPEED + distance * gain, MAX_SPEED)
-## At 0.004 that is (50 - 16.667) / 0.004 = 8333m. Past there the run stops
+## At 0.004 that is (66.667 - 16.667) / 0.004 = 12500m. Past there the run stops
 ## getting faster and only gets longer — which is why 20km did not feel any
 ## quicker than 10km.
 const SPEED_GAIN_PER_METER: float = 0.004
@@ -117,19 +117,53 @@ const COIN_ARCH_Z_STEP: float = 2.5
 ## coins taken WITHOUT damage and resets on any hit. This is what makes a clean
 ## run worth more than a lucky one.
 const COINS_PER_MULTIPLIER_STEP: int = 6
-const MAX_COIN_MULTIPLIER: int = 5
+## Ten steps, so the ceiling is 54 coins into a clean run rather than 24. Worth
+## knowing what this does to COINS_PER_LIFE: a life used to cost 1000 coins at a
+## best rate of x5, and now the same 1000 arrives twice as fast once the ladder
+## is topped out.
+const MAX_COIN_MULTIPLIER: int = 10
 
 ## POWER-UPS.
 ##
-## DASH IS DELIBERATELY NOT IMPLEMENTED.
+## Three of them, and the rule they all obey: a power-up may buy SURVIVAL, never
+## ABSOLUTION. Health, speed and visibility are all for sale. The body count is
+## not, because it is the thing the run is judged by.
 ##
-## Two existing systems make it incoherent rather than merely hard:
-##   * flying clears the aerial coin arch for free, and that arch is the reward
-##     for landing a jump — the skill it pays for would be bypassed
-##   * the curved turnout has nothing to do while the train is off the rails
-## Plowing through instead was worse: this game is about the cost of hitting
-## people, so a power-up that makes hitting them free hollows out the premise.
-## Left out until there is a version that does not fight the rest of the game.
+## Dash is the one that had to be designed around that. The obvious version —
+## fly over everything, or plough through it for free — hollows out the premise:
+## this game is about what it costs to hit people, so an item that makes hitting
+## them free removes the only question it asks. This version instead makes the
+## train unstoppable and blind-fast: rocks and gantries burst apart against the
+## shield at no cost in health, and every person under the wheels still counts,
+## at DOUBLE the speed you can react at. It is a gamble, not an escape.
+const DASH_DURATION: float = 4.0
+## Applied to the world scroll, so everything moves twice as fast — including the
+## lane change, which covers a fixed length of TRACK rather than a fixed time and
+## therefore completes in half the seconds. Reaction time halves with it.
+const DASH_SPEED_MULTIPLIER: float = 2.0
+
+## The lamp lights the track ahead, and it is the only item with a PRICE.
+##
+## What it is for: weather is driven by conscience, and a run in real trouble is
+## a run in heavy rain and thick fog, i.e. the run that can least afford to meet
+## a boulder late. The lamp is the answer to that — but it is paid for in the
+## very currency that caused the weather, so using it digs the hole deeper.
+##
+## 50 against a dead zone of 20 and a full storm at 100: one lamp is most of the
+## way from clear skies to visible rain. That is the intended feel — you can see
+## the price on the sky.
+const LAMP_DURATION: float = 12.0
+const LAMP_CONSCIENCE_COST: int = 50
+
+## Which power-up a spawn turns into. Weights, normalised — they do NOT change
+## how OFTEN one appears, only which one it is; PICKUP_CHANCE owns the rate.
+##
+## The magnet keeps the largest share because it is the uncomplicated treat. The
+## lamp is rarest: it is the only one that can make a run worse, and an item that
+## charges 50 conscience wants to be a decision, not a routine.
+const PICKUP_WEIGHT_MAGNET: float = 0.45
+const PICKUP_WEIGHT_DASH: float = 0.35
+## Remainder is the lamp.
 
 ## Magnet reach. Comfortably wider than the 3.0 lane spacing so it pulls from the
 ## neighbouring lanes, which is the whole appeal.
@@ -188,6 +222,8 @@ const RAIL_Y: float = -0.08
 @export var coin_scene: PackedScene
 @export var rail_transition_scene: PackedScene
 @export var magnet_scene: PackedScene
+@export var dash_scene: PackedScene
+@export var lamp_scene: PackedScene
 @export var rock_scene: PackedScene
 ## Leave at 0 for a different run every time; set non-zero to reproduce a
 ## specific run exactly (useful when playtesting through MCP).
@@ -213,11 +249,18 @@ var people_hit: int = 0
 ## it could offer in exchange.
 ##
 ## Negative is meaningful — it means the run did net harm — so it is not clamped.
+##
+## `conscience_spent` is the one term that is not about a person: the lamp is
+## bought with conscience. It is subtracted here rather than folded into
+## people_hit, because the officer's line counts BODIES and a lamp did not kill
+## anyone — it only says what you were willing to trade for a clear view.
 func morality() -> int:
-	return people_saved - people_hit
+	return people_saved - people_hit - conscience_spent
 ## People the train got past untouched. Counted as they cross PASSED_Z, so it
 ## only ever covers people the player actually had to answer for.
 var people_saved: int = 0
+## Conscience paid out for lamps. Never for anything a person did.
+var conscience_spent: int = 0
 var is_game_over: bool = false
 
 var _dist_to_next_row: float = 0.0
@@ -231,6 +274,8 @@ var _clean_coins: int = 0
 ## Coin total the next life is owed at.
 var _next_heal_at: int = COINS_PER_LIFE
 var magnet_left: float = 0.0
+var dash_left: float = 0.0
+var lamp_left: float = 0.0
 
 ## Obstacle layout only. Anything cosmetic must NOT draw from this, or a fixed
 ## rng_seed stops reproducing the same run.
@@ -281,7 +326,13 @@ func _physics_process(delta: float) -> void:
 		return
 
 	_tick_powerups(delta)
+	# The dash multiplies the RAMPED speed rather than replacing it, so it is
+	# worth the same fraction of a second saved late in a run as early — and it
+	# deliberately exceeds MAX_SPEED, which is what makes it read as an overdrive
+	# rather than as "you reached top speed slightly sooner".
 	speed = minf(BASE_SPEED + distance * SPEED_GAIN_PER_METER, MAX_SPEED)
+	if dash_left > 0.0:
+		speed *= DASH_SPEED_MULTIPLIER
 	_audio.set_speed(speed, BASE_SPEED, MAX_SPEED)
 	var travelled := speed * delta
 	distance += travelled
@@ -299,12 +350,24 @@ func _physics_process(delta: float) -> void:
 
 	_hud.refresh(distance, lives, speed, coins, coin_multiplier)
 
+## All three run independently and may overlap: they occupy different systems
+## (coins, speed, light) and nothing is gained by making them exclusive.
 func _tick_powerups(delta: float) -> void:
-	if magnet_left <= 0.0:
-		return
-	magnet_left = maxf(magnet_left - delta, 0.0)
-	_pull_coins(delta)
-	_hud.set_magnet(magnet_left, MAGNET_DURATION)
+	if magnet_left > 0.0:
+		magnet_left = maxf(magnet_left - delta, 0.0)
+		_pull_coins(delta)
+		_hud.set_magnet(magnet_left, MAGNET_DURATION)
+	if dash_left > 0.0:
+		dash_left = maxf(dash_left - delta, 0.0)
+		# The shield is the ONLY signal that the train cannot be hurt right now.
+		# The blink that marks mercy frames would be wrong here — it says "about
+		# to be vulnerable again", and a dash is four full seconds.
+		_train.set_shield(dash_left > 0.0)
+		_hud.set_dash(dash_left, DASH_DURATION)
+	if lamp_left > 0.0:
+		lamp_left = maxf(lamp_left - delta, 0.0)
+		_train.set_lamp(lamp_left > 0.0)
+		_hud.set_lamp(lamp_left, LAMP_DURATION)
 
 ## Steers loose coins toward the train while the magnet is up. Collection goes
 ## through the normal path, so the multiplier, the sound and the
@@ -323,12 +386,33 @@ func _pull_coins(delta: float) -> void:
 			continue
 		coin.position += offset.normalized() * MAGNET_PULL_SPEED * delta
 
+## Which power-up this is comes from the node's own group rather than from a
+## field on Main, so adding a fourth means adding a scene and a branch, not
+## threading a new enum through the train and the HUD as well.
 func _on_pickup_collected(pickup: Area3D) -> void:
 	if not pickup.take():
 		return
-	magnet_left = MAGNET_DURATION
+	var label := "吸铁石"
+	if pickup.is_in_group("dash"):
+		dash_left = DASH_DURATION
+		_train.set_shield(true)
+		label = "冲刺"
+	elif pickup.is_in_group("lamp"):
+		lamp_left = LAMP_DURATION
+		_train.set_lamp(true)
+		# Charged ON PICKUP, in full, and not refunded. A per-second drain would
+		# let the player take a lamp and pay almost nothing by ignoring it, and
+		# the point of the item is that the decision has already cost something
+		# by the time you find out whether it helped.
+		conscience_spent += LAMP_CONSCIENCE_COST
+		# Named with its price. Conscience is kept off the HUD on purpose, but an
+		# item that silently charges 50 of it would be a trap rather than a
+		# trade — this is the one moment the number has to be visible.
+		label = "电灯  道德 -%d" % LAMP_CONSCIENCE_COST
+	else:
+		magnet_left = MAGNET_DURATION
 	_audio.play_coin(MAX_COIN_MULTIPLIER)
-	_hud.flash_pickup()
+	_hud.flash_pickup(label)
 
 ## Restart is POLLED, not handled as an event. touch_input.gd synthesises input
 ## with Input.action_press(), which updates action state but never produces an
@@ -486,7 +570,7 @@ func _spawn_coins(
 	# A power-up sits in the lane the row left clear, so reaching one is never a
 	# choice between the item and a life.
 	if _rng.randf() < PICKUP_CHANCE:
-		_add(magnet_scene, lanes[occupied_count], z - COIN_SPACING * 2.0)
+		_add(_pick_powerup(), lanes[occupied_count], z - COIN_SPACING * 2.0)
 
 	if roll < COIN_PLAN_SAFE:
 		var free_lane: int = lanes[occupied_count]
@@ -516,6 +600,16 @@ func _spawn_arch(lane: int, z: float) -> void:
 	for i in COIN_ARCH_OFFSETS.size():
 		var along: float = z + (peak - float(i)) * COIN_ARCH_Z_STEP
 		_add(coin_scene, lane, along, COIN_ARCH_OFFSETS[i]).add_to_group("coin_arch")
+
+## Draws from the LAYOUT rng, not the cosmetic one: which power-up is on the
+## track is part of what a run is, so a fixed rng_seed has to reproduce it.
+func _pick_powerup() -> PackedScene:
+	var roll := _rng.randf()
+	if roll < PICKUP_WEIGHT_MAGNET:
+		return magnet_scene
+	if roll < PICKUP_WEIGHT_MAGNET + PICKUP_WEIGHT_DASH:
+		return dash_scene
+	return lamp_scene
 
 func _add(scene: PackedScene, lane: int, z: float, y: float = 0.0) -> Node3D:
 	var node := scene.instantiate() as Node3D
@@ -553,6 +647,9 @@ func _on_train_hit(kind: String, obstacle: Area3D) -> void:
 	# The scroll speed drives every launch, so debris reads as thrown forward at
 	# any speed rather than dropping straight down.
 	var hit_a_person := false
+	# A dashing train takes no damage at all — but everything it touches still
+	# happens. Structures burst apart against the shield, and people still count.
+	var shielded := dash_left > 0.0
 	match kind:
 		"rock":
 			# Mercy frames exist only for damage, because only damage ends the
@@ -560,16 +657,20 @@ func _on_train_hit(kind: String, obstacle: Area3D) -> void:
 			# reads as one collision.
 			if _train.invulnerable_for > 0.0:
 				return
-			# Per rock, not per class: the upright one costs two.
-			lives = maxi(lives - obstacle.damage, 0)
-			_train.grant_invulnerability()
+			if not shielded:
+				# Per rock, not per class: the upright one costs two.
+				lives = maxi(lives - obstacle.damage, 0)
+				_train.grant_invulnerability()
+			# Thrown clear either way, or the train visibly drives through a
+			# boulder that is still standing.
 			if obstacle.has_method("strike"):
 				obstacle.strike(speed)
 		"frame":
 			if _train.invulnerable_for > 0.0:
 				return
-			lives = maxi(lives - FRAME_DAMAGE, 0)
-			_train.grant_invulnerability()
+			if not shielded:
+				lives = maxi(lives - FRAME_DAMAGE, 0)
+				_train.grant_invulnerability()
 			# strike() reports whether THIS call flung the body. A person already
 			# torn off by an earlier clip must not be charged twice.
 			hit_a_person = obstacle.strike(speed)
@@ -584,17 +685,27 @@ func _on_train_hit(kind: String, obstacle: Area3D) -> void:
 				obstacle.strike(speed)
 
 	if hit_a_person:
-		# NO invulnerability check on this branch: a person under the train is a
-		# person hit, always. Mercy frames protect the train, not the conscience.
+		# NO invulnerability check on this branch, and no shield check either: a
+		# person under the train is a person hit, always. Mercy frames and the
+		# dash shield protect the train, not the conscience.
 		people_hit += 1
 
 	# Any hit wipes the multiplier. Without this, ploughing through a row is free
 	# whenever the player is already out of conscience.
-	_clean_coins = 0
-	coin_multiplier = 1
+	#
+	# The one exception is a SHIELDED hit on a structure: it cost nothing, so
+	# charging the coin streak for it would make the dash a punishment for using
+	# it. Hitting a person is not exempt — that is the point of the shield being
+	# no protection at all against the ledger.
+	if hit_a_person or not shielded:
+		_clean_coins = 0
+		coin_multiplier = 1
 	_shake = HIT_SHAKE
 	_audio.play_hit(kind)
-	_hud.flash_hit(kind, lives)
+	# The red vignette means DAMAGE. A shielded structure hit did none, so it gets
+	# the shake and the noise but no alarm.
+	if hit_a_person or not shielded:
+		_hud.flash_hit(kind, lives)
 	if lives <= 0:
 		_game_over()
 
@@ -676,7 +787,10 @@ func _mcp_state() -> Dictionary:
 		"people_hit": people_hit,
 		"morality": morality(),
 		"people_saved": people_saved,
+		"conscience_spent": conscience_spent,
 		"magnet_left": snappedf(magnet_left, 0.01),
+		"dash_left": snappedf(dash_left, 0.01),
+		"lamp_left": snappedf(lamp_left, 0.01),
 		"coin_multiplier": coin_multiplier,
 		"is_game_over": is_game_over,
 		"obstacle_count": _obstacles.get_child_count(),

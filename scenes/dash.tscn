@@ -1,0 +1,25 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/pickup.gd" id="1_pickup"]
+[ext_resource type="Script" path="res://scripts/rocket_shape.gd" id="2_shape"]
+
+; Same generous radius as the magnet. All three power-ups share pickup.gd and
+; differ only in their group and their model — what they DO lives in Main, which
+; owns the timers.
+[sub_resource type="SphereShape3D" id="SphereShape3D_grab"]
+radius = 0.62
+
+[node name="Dash" type="Area3D" groups=["dash", "pickup"]]
+script = ExtResource("1_pickup")
+
+; Scaled up 1.25x to match the magnet's footprint. Measured against it rather
+; than chosen: the horseshoe is 0.59 wide and these two are 0.40, so at pickup
+; distance they read as noticeably smaller items and the row of three looked
+; inconsistent.
+[node name="Spin" type="Node3D" parent="."]
+transform = Transform3D(1.25, 0, 0, 0, 1.25, 0, 0, 0, 1.25, 0, 1.05, 0)
+script = ExtResource("2_shape")
+
+[node name="Shape" type="CollisionShape3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.05, 0)
+shape = SubResource("SphereShape3D_grab")

@@ -18,8 +18,9 @@ const VIGNETTE_PEAK: float = 0.7
 @onready var _pips: Container = $Lives/Pips
 @onready var _hit: Label = $HitLabel
 @onready var _heal: Label = $HealLabel
-@onready var _magnet: Panel = $Magnet
-@onready var _magnet_bar: ColorRect = $Magnet/Fill
+@onready var _magnet: Panel = $Powerups/Magnet
+@onready var _dash: Panel = $Powerups/Dash
+@onready var _lamp: Panel = $Powerups/Lamp
 @onready var _vignette: TextureRect = $Vignette
 @onready var _game_over: Panel = $GameOver
 @onready var _exit_prompt: Panel = $ExitPrompt
@@ -34,6 +35,8 @@ func _ready() -> void:
 	_hit.modulate.a = 0.0
 	_heal.modulate.a = 0.0
 	_magnet.visible = false
+	_dash.visible = false
+	_lamp.visible = false
 	_vignette.modulate.a = 0.0
 	_game_over.visible = false
 	_exit_prompt.visible = false
@@ -81,15 +84,29 @@ func flash_hit(kind: String, lives: int) -> void:
 	_set_pips(lives)
 
 ## A countdown bar rather than a number: the only thing that matters is how much
-## longer the pull lasts, and a shrinking bar reads without being parsed.
+## longer the effect lasts, and a shrinking bar reads without being parsed.
 func set_magnet(remaining: float, duration: float) -> void:
-	_magnet.visible = remaining > 0.0
+	_set_bar(_magnet, remaining, duration)
+
+func set_dash(remaining: float, duration: float) -> void:
+	_set_bar(_dash, remaining, duration)
+
+func set_lamp(remaining: float, duration: float) -> void:
+	_set_bar(_lamp, remaining, duration)
+
+## Hiding rather than emptying: the panels live in a VBox, so a spent bar has to
+## leave the layout or it holds a gap open above the ones still running.
+func _set_bar(panel: Panel, remaining: float, duration: float) -> void:
+	panel.visible = remaining > 0.0
 	if remaining <= 0.0:
 		return
-	_magnet_bar.anchor_right = clampf(remaining / maxf(duration, 0.001), 0.0, 1.0)
+	var fill := panel.get_node("Fill") as ColorRect
+	fill.anchor_right = clampf(remaining / maxf(duration, 0.001), 0.0, 1.0)
 
-func flash_pickup() -> void:
-	_heal.text = "吸铁石"
+## Named by the caller, because the lamp announces its price here and Main is
+## what knows the price.
+func flash_pickup(label: String) -> void:
+	_heal.text = label
 	_heal_left = HEAL_FLASH_TIME
 
 ## Separate label from the hit flash on purpose: the two can overlap, and one

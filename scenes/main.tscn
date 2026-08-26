@@ -17,6 +17,8 @@
 [ext_resource type="PackedScene" path="res://scenes/rail_transition.tscn" id="16_rail"]
 [ext_resource type="PackedScene" path="res://scenes/magnet.tscn" id="17_magnet"]
 [ext_resource type="PackedScene" path="res://scenes/rock.tscn" id="18_rock"]
+[ext_resource type="PackedScene" path="res://scenes/dash.tscn" id="20_dash"]
+[ext_resource type="PackedScene" path="res://scenes/lamp.tscn" id="21_lamp"]
 [ext_resource type="Script" uid="uid://o3bs3jhtvqoi" path="res://scripts/weather.gd" id="19_weather"]
 
 [sub_resource type="ProceduralSkyMaterial" id="SkyMat_1"]
@@ -58,6 +60,8 @@ gantry_scene = ExtResource("5_gantry")
 coin_scene = ExtResource("7_coin")
 rail_transition_scene = ExtResource("16_rail")
 magnet_scene = ExtResource("17_magnet")
+dash_scene = ExtResource("20_dash")
+lamp_scene = ExtResource("21_lamp")
 rock_scene = ExtResource("18_rock")
 
 [node name="WorldEnvironment" type="WorldEnvironment" parent="." unique_id=1270938493]

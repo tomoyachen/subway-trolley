@@ -200,14 +200,22 @@ theme_override_font_sizes/font_size = 38
 horizontal_alignment = 1
 text = "撞到人了"
 
-[node name="Magnet" type="Panel" parent="."]
+; A VBox rather than three fixed slots. All three power-ups can run at once and
+; any subset of them can be off, so absolute offsets would leave a hole in the
+; stack whenever the middle one expired first.
+[node name="Powerups" type="VBoxContainer" parent="."]
 offset_left = 24.0
 offset_top = 150.0
 offset_right = 250.0
-offset_bottom = 182.0
+offset_bottom = 272.0
+theme_override_constants/separation = 6
+mouse_filter = 2
+
+[node name="Magnet" type="Panel" parent="Powerups"]
+custom_minimum_size = Vector2(226, 32)
 theme_override_styles/panel = SubResource("SB_panel")
 
-[node name="Fill" type="ColorRect" parent="Magnet"]
+[node name="Fill" type="ColorRect" parent="Powerups/Magnet"]
 anchor_right = 1.0
 anchor_bottom = 1.0
 offset_left = 4.0
@@ -217,7 +225,7 @@ offset_bottom = -4.0
 color = Color(0.87, 0.22, 0.22, 0.75)
 mouse_filter = 2
 
-[node name="Caption" type="Label" parent="Magnet"]
+[node name="Caption" type="Label" parent="Powerups/Magnet"]
 offset_left = 12.0
 offset_top = 3.0
 offset_right = 214.0
@@ -225,6 +233,55 @@ offset_bottom = 29.0
 theme_override_colors/font_color = Color(1, 0.95, 0.95, 1)
 theme_override_font_sizes/font_size = 17
 text = "吸铁石"
+
+; Each bar is tinted like the item it belongs to — the rocket's flame orange and
+; the bulb's filament yellow — so which one is running is legible without
+; reading the caption.
+[node name="Dash" type="Panel" parent="Powerups"]
+custom_minimum_size = Vector2(226, 32)
+theme_override_styles/panel = SubResource("SB_panel")
+
+[node name="Fill" type="ColorRect" parent="Powerups/Dash"]
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = 4.0
+offset_top = 4.0
+offset_right = -4.0
+offset_bottom = -4.0
+color = Color(1, 0.55, 0.16, 0.75)
+mouse_filter = 2
+
+[node name="Caption" type="Label" parent="Powerups/Dash"]
+offset_left = 12.0
+offset_top = 3.0
+offset_right = 214.0
+offset_bottom = 29.0
+theme_override_colors/font_color = Color(1, 0.97, 0.93, 1)
+theme_override_font_sizes/font_size = 17
+text = "冲刺"
+
+[node name="Lamp" type="Panel" parent="Powerups"]
+custom_minimum_size = Vector2(226, 32)
+theme_override_styles/panel = SubResource("SB_panel")
+
+[node name="Fill" type="ColorRect" parent="Powerups/Lamp"]
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = 4.0
+offset_top = 4.0
+offset_right = -4.0
+offset_bottom = -4.0
+color = Color(0.95, 0.82, 0.32, 0.75)
+mouse_filter = 2
+
+[node name="Caption" type="Label" parent="Powerups/Lamp"]
+offset_left = 12.0
+offset_top = 3.0
+offset_right = 214.0
+offset_bottom = 29.0
+theme_override_colors/font_color = Color(0.25, 0.2, 0.1, 1)
+theme_override_font_sizes/font_size = 17
+text = "电灯"
 
 [node name="HealLabel" type="Label" parent="."]
 anchor_left = 0.5

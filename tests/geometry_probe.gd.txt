@@ -427,8 +427,21 @@ func _check_rock() -> void:
 		var window: float = _airborne_window(top)
 		var overlap: float = (hull.z + box.z) / _main.BASE_SPEED
 		var slack: float = window - overlap
+		# The SAME measurement at top speed. Airtime does not change with speed but
+		# the Z overlap shrinks, so slack is smallest at BASE_SPEED and largest at
+		# MAX_SPEED — which means the "jumpable" bar is a floor tested at the bottom
+		# of the range and the "NOT jumpable" bar is a ceiling that can only be
+		# breached at the top of it. Sampling one speed tests one of the two.
+		#
+		# This is lesson 10 in CLAUDE.md, and it was written down after exactly this
+		# assertion stayed green through a MAX_SPEED change that took the tall rock
+		# from -8 frames to +10 at top speed.
+		var fast_overlap: float = (hull.z + box.z) / _main.MAX_SPEED
+		var fast_slack: float = window - fast_overlap
 		print("         above it %.3fs, overlapping %.3fs -> slack %.3fs (%.1f frames)" % [
 			window, overlap, slack, slack * 60.0])
+		print("         at top speed: overlapping %.3fs -> slack %.3fs (%.1f frames)" % [
+			fast_overlap, fast_slack, fast_slack * 60.0])
 		# Held to the bar for its declared ROLE, in both directions.
 		#
 		# A jumpable rock gets the same 7-frame bar as a one-person row: six frames
@@ -443,8 +456,11 @@ func _check_rock() -> void:
 			_check(slack > 7.0 / 60.0,
 				"%s: jumpable with real timing (%.1f frames)" % [name, slack * 60.0])
 		else:
-			_check(slack < 7.0 / 60.0,
-				"%s: NOT jumpable, must be gone around (%.1f frames)" % [name, slack * 60.0])
+			# Checked at MAX_SPEED, the worst case for this direction. BASE_SPEED
+			# follows from it, since slack only shrinks as speed drops.
+			_check(fast_slack < 7.0 / 60.0,
+				"%s: NOT jumpable at TOP speed either (%.1f frames)" % [
+					name, fast_slack * 60.0])
 		rock.free()
 
 ## Seconds the train spends with its floor above `height` during one jump.

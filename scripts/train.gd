@@ -40,6 +40,37 @@ const LANE_SWITCH_DISTANCE: float = 5.0
 const INVULNERABLE_TIME: float = 1.3
 const BLINK_HZ: float = 8.0
 
+## The dash shield. An ellipsoid around the 1.6 x 1.9 x 5.6 hull with enough
+## margin to read as a bubble the train sits INSIDE rather than as a coat of
+## paint on it.
+const SHIELD_RADII := Vector3(1.25, 1.35, 3.6)
+const SHIELD_COLOR := Color(0.42, 0.78, 1.0, 0.20)
+## Breathing, so the shield is legible as an effect that is running. A static
+## translucent shell at this alpha reads as a rendering artefact.
+const SHIELD_PULSE_HZ: float = 1.6
+const SHIELD_PULSE_DEPTH: float = 0.4
+
+## The lamp: a headlight thrown from the cab front down the track. Range covers
+## the near half of the visible track — far enough to matter for reaction time,
+## short enough that the beam has a visible END and reads as a beam.
+const LAMP_RANGE: float = 60.0
+## Wide, and the width is what does the work — not the aim. Measured: sweeping
+## the pitch from -9 to -2.5 degrees changed the lit ground by ONE grey level,
+## because at 33 degrees the cone already floods everything from ~4m ahead out to
+## the fog. Range and energy are the two knobs that matter here; the tilt only
+## decides where the brightest patch sits.
+const LAMP_ANGLE_DEGREES: float = 33.0
+## Sampled on the ballast at 14m ahead, not eyeballed: unlit 96, energy 3 gives
+## 113, energy 5 gives 174. 9 was the first attempt and blew obstacles out to
+## flat white — a rock lit past the point of having a silhouette is worse than an
+## unlit one, which is the opposite of what this item is for.
+const LAMP_ENERGY: float = 5.0
+const LAMP_COLOR := Color(1.0, 0.95, 0.80)
+## Aimed slightly DOWN, at the rails rather than at the horizon. A level beam
+## lights the fog and almost nothing the player has to dodge.
+const LAMP_PITCH_DEGREES: float = -9.0
+const LAMP_ORIGIN := Vector3(0.0, 1.65, -2.6)
+
 var lane: int = 1
 var vertical_velocity: float = 0.0
 var _switch_from_x: float = 0.0
@@ -53,12 +84,91 @@ var controls_enabled: bool = true
 
 @onready var _body: Node3D = $Body
 
+var _shield: MeshInstance3D
+var _shield_material: StandardMaterial3D
+var _shield_elapsed: float = 0.0
+var _lamp: SpotLight3D
+
 func _ready() -> void:
 	add_to_group("mcp_watch")
 	position.x = Track.LANE_X[lane]
 	$Area.area_entered.connect(_on_area_entered)
+	_build_shield()
+	_build_lamp()
+
+## Built in code rather than authored in train.tscn for the same reason the
+## magnet is: the radii are derived from the hull box, and a literal in the scene
+## would silently stop matching the moment the hull changes.
+func _build_shield() -> void:
+	var mesh := SphereMesh.new()
+	mesh.radius = 1.0
+	mesh.height = 2.0
+	mesh.radial_segments = 24
+	mesh.rings = 12
+	_shield_material = StandardMaterial3D.new()
+	_shield_material.albedo_color = SHIELD_COLOR
+	# UNSHADED, and this is not a shortcut: a lit translucent shell picks up the
+	# scene's directional light and goes opaque-white on the side facing it,
+	# which hides the train the shield is supposed to be protecting.
+	_shield_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_shield_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	# Both faces, so the far wall of the bubble is visible through the near one —
+	# that overlap is what gives it volume instead of looking like a decal.
+	_shield_material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	# The shell must not write depth, or it occludes the train inside it.
+	_shield_material.no_depth_test = false
+	_shield = MeshInstance3D.new()
+	_shield.name = "Shield"
+	_shield.mesh = mesh
+	_shield.material_override = _shield_material
+	_shield.scale = SHIELD_RADII
+	# Centred on the hull box, which sits at y = 0.95.
+	_shield.position = Vector3(0.0, 0.95, 0.0)
+	_shield.visible = false
+	# Child of Body, so the invulnerability blink hides the shield with the train
+	# instead of leaving a bubble hanging over empty track.
+	_body.add_child(_shield)
+
+func _build_lamp() -> void:
+	_lamp = SpotLight3D.new()
+	_lamp.name = "Lamp"
+	_lamp.position = LAMP_ORIGIN
+	# A spotlight points down its own -Z, which is already forward here, so only
+	# the downward tilt has to be applied.
+	_lamp.rotation = Vector3(deg_to_rad(LAMP_PITCH_DEGREES), 0.0, 0.0)
+	_lamp.spot_range = LAMP_RANGE
+	_lamp.spot_angle = LAMP_ANGLE_DEGREES
+	# Soft edge: a hard cone rim sweeping over the sleepers reads as a bug.
+	_lamp.spot_angle_attenuation = 0.6
+	_lamp.light_energy = LAMP_ENERGY
+	_lamp.light_color = LAMP_COLOR
+	# No shadows on purpose. This is a mobile gl_compatibility build, a shadowed
+	# spot is the single most expensive thing that could be added to it, and the
+	# lamp exists to reveal obstacles — casting them into darkness works against
+	# the one job it has.
+	_lamp.shadow_enabled = false
+	_lamp.visible = false
+	add_child(_lamp)
+
+## Main owns the timer; this is only the visual half.
+func set_shield(active: bool) -> void:
+	if _shield == null:
+		return
+	_shield.visible = active
+	if not active:
+		_shield_elapsed = 0.0
+
+func set_lamp(active: bool) -> void:
+	if _lamp != null:
+		_lamp.visible = active
 
 func _physics_process(delta: float) -> void:
+	if _shield != null and _shield.visible:
+		_shield_elapsed += delta
+		_shield_material.albedo_color.a = SHIELD_COLOR.a * lerpf(
+			1.0 - SHIELD_PULSE_DEPTH, 1.0,
+			0.5 + 0.5 * sin(_shield_elapsed * SHIELD_PULSE_HZ * TAU))
+
 	if invulnerable_for > 0.0:
 		invulnerable_for -= delta
 		# Visible 65% of each cycle. At 50% a five-metre train reads as "gone"
@@ -192,5 +302,7 @@ func _mcp_state() -> Dictionary:
 		"vertical_velocity": snappedf(vertical_velocity, 0.01),
 		"is_airborne": is_airborne,
 		"invulnerable": invulnerable_for > 0.0,
+		"shield": _shield != null and _shield.visible,
+		"lamp": _lamp != null and _lamp.visible,
 		"lane_x_targets": Track.LANE_X,
 	}
